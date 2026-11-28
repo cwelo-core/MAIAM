@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { createMaiamServer } from '../src/server.js';
@@ -155,4 +158,54 @@ test('state exposes the server-computed policy outcome for each tool', async () 
       'crm.lookup': 'allow', 'db.drop_table': 'block', 'email.send': 'approval_required', 'llm.generate': 'allow', 'payments.refund': 'block'
     });
   });
+});
+
+test('SQLite keeps agent identity, decisions, and a verifiable ledger after a restart', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'maiam-persistence-'));
+  const databasePath = join(directory, 'maiam.sqlite');
+  let server;
+  let seeded;
+
+  const start = async () => {
+    server = createMaiamServer({
+      databasePath,
+      onSeed: (value) => { seeded ??= value; },
+      ownerToken: 'restart-owner-token'
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const stop = async () => new Promise((resolve) => server.close(resolve));
+
+  try {
+    const firstBase = await start();
+    const proposed = await fetch(`${firstBase}/api/v1/actions`, {
+      body: JSON.stringify(email),
+      headers: { authorization: `Bearer ${seeded.apiKey}`, 'content-type': 'application/json' },
+      method: 'POST'
+    });
+    assert.equal(proposed.status, 201);
+    const firstDecision = (await proposed.json()).decision;
+    await stop();
+
+    const secondBase = await start();
+    const lookup = await fetch(`${secondBase}/api/v1/actions/${firstDecision.decisionId}`, {
+      headers: { authorization: `Bearer ${seeded.apiKey}` }
+    });
+    assert.equal(lookup.status, 200, 'the original hashed agent key authenticates after restart');
+
+    const ownerLogin = await fetch(`${secondBase}/login?token=restart-owner-token`, { redirect: 'manual' });
+    const ownerCookie = ownerLogin.headers.get('set-cookie').split(';')[0];
+    const state = await fetch(`${secondBase}/api/state`, { headers: { cookie: ownerCookie } });
+    const persistedState = await state.json();
+    assert.equal(persistedState.ledger.verified, true, 'the persisted hash chain still verifies');
+    assert.ok(persistedState.decisions.some((decision) => decision.decisionId === firstDecision.decisionId));
+
+    await stop();
+    const database = await readFile(databasePath);
+    assert.equal(database.includes(Buffer.from(seeded.apiKey)), false, 'SQLite never stores the plaintext agent key');
+  } finally {
+    if (server?.listening) await stop();
+    await rm(directory, { force: true, recursive: true });
+  }
 });

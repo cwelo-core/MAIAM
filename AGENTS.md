@@ -62,7 +62,7 @@ Map:
 - `src/policy-engine.js`: deterministic decisions, action digest binding, state machine (pending → approved | rejected → consumed).
 - `src/tools.js`: server-owned tool catalogue and risk. Add new tools here; adapters are simulated.
 - `src/llm.js`: OpenAI Responses API adapter (simulator without key). A second-provider adapter belongs here with the same `generate()` shape.
-- `src/usage-budget.js`, `src/audit-ledger.js`, `src/agent-registry.js`, `src/mollie.js`, `src/canonical.js`: single-purpose modules.
+- `src/usage-budget.js`, `src/audit-ledger.js`, `src/agent-registry.js`, `src/persistence.js`, `src/mollie.js`, `src/canonical.js`: single-purpose modules. `persistence.js` stores only key hashes, never plaintext agent credentials.
 - `public/`: dashboard (no framework, strict CSP, polls `/api/state`). `scripts/agent.js`: demo agent.
 
 Rules for changes:
@@ -70,7 +70,7 @@ Rules for changes:
 - Never move a decision into the browser. Never take identity, risk, or approver from a request body.
 - No new dependencies without a reason a few lines of Node can't cover.
 
-Next tasks, in order: SQLite persistence via `node:sqlite` (P2) → second-provider adapter in `src/llm.js` → MCP gateway mode (proxy MCP tool calls through `POST /api/v1/actions`) → real SSO replacing the token link → CI running `node --test`.
+Next tasks, in order: second-provider adapter in `src/llm.js` → CI running `node --test` → MCP gateway mode (proxy MCP tool calls through `POST /api/v1/actions`) → real SSO replacing the token link.
 
 ## Parallel work lanes (avoid collisions)
 
