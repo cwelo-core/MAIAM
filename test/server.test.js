@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { createMaiamServer } from '../src/server.js';
@@ -155,4 +158,78 @@ test('state exposes the server-computed policy outcome for each tool', async () 
       'crm.lookup': 'allow', 'db.drop_table': 'block', 'email.send': 'approval_required', 'llm.generate': 'allow', 'payments.refund': 'block'
     });
   });
+});
+
+test('SQLite keeps governed state, identity, decisions, and a verifiable ledger after a restart', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'maiam-persistence-'));
+  const databasePath = join(directory, 'maiam.sqlite');
+  let server;
+  let seeded;
+
+  const start = async () => {
+    server = createMaiamServer({
+      databasePath,
+      onSeed: (value) => {
+        assert.ok(value, 'an existing database must not be seeded with a new key');
+        seeded ??= value;
+      },
+      ownerToken: 'restart-owner-token'
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const stop = async () => new Promise((resolve) => server.close(resolve));
+
+  try {
+    const firstBase = await start();
+    const proposed = await fetch(`${firstBase}/api/v1/actions`, {
+      body: JSON.stringify(email),
+      headers: { authorization: `Bearer ${seeded.apiKey}`, 'content-type': 'application/json' },
+      method: 'POST'
+    });
+    assert.equal(proposed.status, 201);
+    const firstDecision = (await proposed.json()).decision;
+
+    const firstOwnerLogin = await fetch(`${firstBase}/login?token=restart-owner-token`, { redirect: 'manual' });
+    const firstOwnerCookie = firstOwnerLogin.headers.get('set-cookie').split(';')[0];
+    const revoked = await fetch(`${firstBase}/api/agents/agent_support/tools`, {
+      body: JSON.stringify({ tool: 'email.send', enabled: false }),
+      headers: { 'content-type': 'application/json', cookie: firstOwnerCookie },
+      method: 'POST'
+    });
+    assert.equal(revoked.status, 200);
+    await stop();
+
+    const secondBase = await start();
+    const lookup = await fetch(`${secondBase}/api/v1/actions/${firstDecision.decisionId}`, {
+      headers: { authorization: `Bearer ${seeded.apiKey}` }
+    });
+    assert.equal(lookup.status, 200, 'the original hashed agent key authenticates after restart');
+
+    const ownerLogin = await fetch(`${secondBase}/login?token=restart-owner-token`, { redirect: 'manual' });
+    const ownerCookie = ownerLogin.headers.get('set-cookie').split(';')[0];
+    const state = await fetch(`${secondBase}/api/state`, { headers: { cookie: ownerCookie } });
+    const persistedState = await state.json();
+    assert.equal(persistedState.ledger.verified, true, 'the persisted hash chain still verifies');
+    assert.ok(persistedState.decisions.some((decision) => decision.decisionId === firstDecision.decisionId));
+    assert.equal(
+      persistedState.agents.find((agent) => agent.agentId === 'agent_support').tools.some(({ tool }) => tool === 'email.send'),
+      false,
+      'owner tool revocations survive a restart'
+    );
+
+    const revokedProposal = await fetch(`${secondBase}/api/v1/actions`, {
+      body: JSON.stringify(email),
+      headers: { authorization: `Bearer ${seeded.apiKey}`, 'content-type': 'application/json' },
+      method: 'POST'
+    });
+    assert.equal((await revokedProposal.json()).decision.decision, 'block', 'restarted server enforces the persisted revocation');
+
+    await stop();
+    const database = await readFile(databasePath);
+    assert.equal(database.includes(Buffer.from(seeded.apiKey)), false, 'SQLite never stores the plaintext agent key');
+  } finally {
+    if (server?.listening) await stop();
+    await rm(directory, { force: true, recursive: true });
+  }
 });

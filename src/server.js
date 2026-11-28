@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 
 import { AgentRegistry } from './agent-registry.js';
 import { AuditLedger } from './audit-ledger.js';
+import { SqlitePersistence } from './persistence.js';
 import { generate, llmMode } from './llm.js';
 import { createPayment, fetchPayment, mollieConfigured } from './mollie.js';
 import {
@@ -82,16 +83,28 @@ function cookie(request, name) {
     .find(([key]) => key === name)?.[1];
 }
 
-export function createMaiamServer({ seed = true, onSeed, ownerToken = process.env.MAIAM_OWNER_TOKEN ?? randomBytes(18).toString('base64url') } = {}) {
-  const agents = new AgentRegistry();
-  const ledger = new AuditLedger();
-  const decisions = new Map(); // decisionId -> { action, decision, execution }
+export function createMaiamServer({
+  databasePath = null,
+  onSeed,
+  ownerToken = process.env.MAIAM_OWNER_TOKEN ?? randomBytes(18).toString('base64url'),
+  persistence = databasePath ? new SqlitePersistence(databasePath) : null,
+  seed = true
+} = {}) {
+  const agents = new AgentRegistry({ agents: persistence?.loadAgents() ?? [], keyHashes: persistence?.loadKeyHashes() ?? [], persistence });
+  const ledger = new AuditLedger({ events: persistence?.loadLedger() ?? [], persistence });
+  const decisions = new Map((persistence?.loadDecisions(MAX_DECISIONS) ?? []).map((record) => [record.decision.decisionId, record]));
   const rateCard = createRateCard({
     inputMicrosPerToken: Number(process.env.MAIAM_RATE_INPUT_MICROS ?? 2),
     outputMicrosPerToken: Number(process.env.MAIAM_RATE_OUTPUT_MICROS ?? 8),
     version: process.env.MAIAM_RATE_CARD_VERSION ?? 'demo-2026-11-28 (USD, per token)'
   });
-  const budget = createUsageBudget({ agentLimitsMicros: {}, rateCard, workspaceLimitMicros: PLANS.free.workspaceUsd * 1_000_000 });
+  const budget = createUsageBudget({
+    agentLimitsMicros: {},
+    initialState: persistence?.loadBudgetState(),
+    onChange: (state) => persistence?.saveBudgetState(state),
+    rateCard,
+    workspaceLimitMicros: PLANS.free.workspaceUsd * 1_000_000
+  });
   const billing = { plan: 'free', payments: new Map() }; // paymentId -> { status, granted }
   // ponytail: single local owner session stands in for real SSO; it is only issued to a page served by this process.
   const ownerSession = randomBytes(32).toString('base64url');
@@ -108,17 +121,22 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     return { agent, apiKey };
   }
 
-  const seeded = seed ? registerAgent({
+  const seeded = seed && !agents.get('agent_support') ? registerAgent({
     agentId: 'agent_support', budgetUsd: 0.05, displayName: 'Support Cat', tools: ['crm.lookup', 'llm.generate', 'email.send', 'payments.refund']
   }) : null;
-  onSeed?.(seeded);
+  if (seeded) onSeed?.(seeded);
 
   // What policy would do if this agent holds this tool. Computed server-side so the UI never re-implements policy.
   const outcomeOf = (agentId, tool) => evaluateAction({ action: { agentId, args: {}, risk: riskOf(tool), tool }, policyVersion, rules }).decision;
 
   function storeDecision(record) {
+    persistence?.saveDecision(record);
     decisions.set(record.decision.decisionId, record);
-    if (decisions.size > MAX_DECISIONS) decisions.delete(decisions.keys().next().value);
+    if (decisions.size > MAX_DECISIONS) {
+      const oldestId = decisions.keys().next().value;
+      persistence?.deleteDecision(oldestId);
+      decisions.delete(oldestId);
+    }
   }
 
   function requireAgent(request) {
@@ -185,6 +203,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     if (!mayExecute({ action, decision: record.decision })) refuse(`Decision does not permit execution (${record.decision.decision}, ${record.decision.status}).`);
 
     record.decision = consumeDecision({ decision: record.decision });
+    persistence?.saveDecision(record);
     audit('execution_started', { agentId: agent.agentId, correlationId, payload: { tool } });
 
     let result;
@@ -196,6 +215,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     }
 
     record.execution = { at: new Date().toISOString(), result };
+    persistence?.saveDecision(record);
     audit('execution_succeeded', { agentId: agent.agentId, correlationId, payload: { tool } });
     return { decisionId, result };
   }
@@ -303,6 +323,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
       if (error instanceof DecisionStateError) throw new HttpError(409, error.message);
       throw error;
     }
+    persistence?.saveDecision(record);
     audit(approve ? 'approval_granted' : 'approval_rejected', {
       actor: owner, agentId: agent.agentId, correlationId: decisionId, payload: { actionDigest: record.decision.actionDigest, tool: record.action.tool }
     });
@@ -434,7 +455,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     ['POST', /^\/api\/decisions\/([\w-]+)\/(approve|reject)$/, async (req, [id, verb]) => [200, review(requireOwner(req), id, verb === 'approve')]]
   ];
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     try {
       // DNS-rebinding guard: only answer to loopback host names.
       if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.host ?? '')) {
@@ -492,12 +513,15 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
       }
     }
   });
+  server.on('close', () => persistence?.close());
+  return server;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 3000);
   const ownerToken = process.env.MAIAM_OWNER_TOKEN ?? randomBytes(18).toString('base64url');
   const server = createMaiamServer({
+    databasePath: process.env.MAIAM_DB_PATH ?? join(root, '.maiam', 'maiam.sqlite'),
     ownerToken,
     onSeed: async ({ agent, apiKey }) => {
       // Dev convenience: the demo agent script reads its key from here. Gitignored.
