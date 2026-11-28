@@ -54,4 +54,18 @@ Optional `.env` (see `.env.example`, values never committed):
 - **Simulated and labelled:** the email/CRM/refund tool adapters, and the model when no OpenAI key is set.
 - **Not built yet:** persistence (state is in memory), the Claude adapter, real SSO (a local owner session stands in). See [PLAN.md](PLAN.md).
 
-Docs: [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md) · [COMPETITION_RULES.md](COMPETITION_RULES.md) · [AGENTS.md](AGENTS.md) · [COMPETITOR_RESEARCH.md](COMPETITOR_RESEARCH.md)
+## Team workflow
+
+1. Read `AGENTS.md` and claim a focused roadmap item before coding.
+2. Branch from `feat/mvp` (the integration branch until it merges to `main`).
+3. Add the smallest relevant automated test and run `npm test`.
+4. Never commit secrets, provider keys, customer data, or Mollie live credentials.
+5. Open a pull request with screenshots for visual changes and a short risk/validation note.
+
+## Key documents
+
+- `ROADMAP.md`: milestones and definitions of done.
+- `PLAN.md`: audit record and current status.
+- `ARCHITECTURE.md`: system boundaries and data flow.
+- `PRODUCT_REQUIREMENTS.md`, `COMPETITION_RULES.md`, `COMPETITOR_RESEARCH.md`: scope, demo rules, market.
+- `AGENTS.md`: engineering, design, and safety rules, plus the handoff map for coding agents.
