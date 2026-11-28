@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { AgentRegistry } from './agent-registry.js';
 import { AuditLedger } from './audit-ledger.js';
 import { SqlitePersistence } from './persistence.js';
-import { generate, llmMode } from './llm.js';
+import { defaultModelFor, generate, isLlmProvider, llmMode } from './llm.js';
 import { createPayment, fetchPayment, mollieConfigured } from './mollie.js';
 import {
   Decision, DecisionStateError, actionDigest, approveDecision, consumeDecision, evaluateAction, mayExecute, rejectDecision
@@ -85,6 +85,7 @@ function cookie(request, name) {
 
 export function createMaiamServer({
   databasePath = null,
+  llmGenerate = generate,
   onSeed,
   ownerToken = process.env.MAIAM_OWNER_TOKEN ?? randomBytes(18).toString('base64url'),
   persistence = databasePath ? new SqlitePersistence(databasePath) : null,
@@ -113,8 +114,12 @@ export function createMaiamServer({
   const audit = (type, { actor = 'maiam', agentId = null, correlationId = randomUUID(), payload = {} } = {}) =>
     ledger.append({ actor, agentId, correlationId, payload, policyVersion, type });
 
-  function registerAgent({ agentId, displayName, tools, budgetUsd, parentId = null, ownerId = OWNER_ID }) {
-    const agent = agents.register({ agentId, allowedTools: tools, displayName, ownerId, parentId, model: llmMode(), provider: 'openai' });
+  function registerAgent({ agentId, displayName, tools, budgetUsd, model, parentId = null, ownerId = OWNER_ID, provider = 'openai' }) {
+    if (!isLlmProvider(provider)) throw new Error('provider must be openai or anthropic.');
+    if (model !== undefined && (typeof model !== 'string' || !/^[a-zA-Z0-9._:-]{1,100}$/.test(model))) {
+      throw new Error('model must be a provider model identifier.');
+    }
+    const agent = agents.register({ agentId, allowedTools: tools, displayName, ownerId, parentId, model: model ?? defaultModelFor(provider), provider });
     budget.setAgentLimit(agent.agentId, Math.round(budgetUsd * 1_000_000));
     const apiKey = agents.issueKey(agent.agentId);
     audit('agent_registered', { actor: OWNER_ID, agentId: agent.agentId, payload: { budgetUsd, displayName: agent.displayName, parentId, tools: agent.allowedTools } });
@@ -238,7 +243,7 @@ export function createMaiamServer({
 
     let output;
     try {
-      output = await generate({ maxOutputTokens, prompt });
+      output = await llmGenerate({ maxOutputTokens, model: agent.model, prompt, provider: agent.provider });
     } catch (error) {
       budget.releaseReservation(reservation.id);
       throw error;
@@ -272,7 +277,7 @@ export function createMaiamServer({
     budget.setAgentLimit(parent.agentId, parentBudget.limitMicros - budgetMicros);
     return registerAgent({
       agentId: `agent_sub_${randomBytes(3).toString('hex')}`,
-      budgetUsd, displayName: String(body.displayName ?? 'Sub-agent').slice(0, 60), ownerId: parent.ownerId, parentId: parent.agentId, tools
+      budgetUsd, displayName: String(body.displayName ?? 'Sub-agent').slice(0, 60), model: parent.model, ownerId: parent.ownerId, parentId: parent.agentId, provider: parent.provider, tools
     });
   }
 
@@ -415,7 +420,7 @@ export function createMaiamServer({
       if (!tools.length) throw new HttpError(400, 'Declare at least one known tool.');
       if (!(budgetUsd > 0 && budgetUsd <= 100)) throw new HttpError(400, 'budgetUsd must be between 0 and 100.');
       try {
-        const { agent, apiKey } = registerAgent({ agentId: body.agentId, budgetUsd, displayName: body.displayName, tools });
+        const { agent, apiKey } = registerAgent({ agentId: body.agentId, budgetUsd, displayName: body.displayName, model: body.model, provider: body.provider ?? 'openai', tools });
         return [201, { agent, apiKey }];
       } catch (error) {
         throw new HttpError(400, error.message);

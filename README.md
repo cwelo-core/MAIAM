@@ -19,7 +19,7 @@
 ```bash
 npm start                 # prints an owner sign-in link; open it (PORT=4317 npm start to change port)
 npm run agent             # in a second terminal: the demo agent, press Enter per step
-npm test                  # 18 tests that prove the security claims
+npm test                  # security tests that prove the control claims
 ```
 
 If you changed the port, run the agent with `MAIAM_URL=http://localhost:4317 npm run agent`.
@@ -30,6 +30,7 @@ Optional `.env` (see `.env.example`, values never committed):
 |---|---|
 | `MAIAM_DB_PATH` | Optional local SQLite path. Defaults to the gitignored `.maiam/maiam.sqlite`. |
 | `OPENAI_API_KEY` | Real OpenAI Responses API calls. Without it, a simulator runs and the UI labels it as one. |
+| `ANTHROPIC_API_KEY` | Optional direct second-provider Messages API. Without it, a second-provider agent uses the labelled simulator. |
 | `MOLLIE_TEST_API_KEY` | `test_…` only (live keys are refused). Enables the Pro upgrade checkout. |
 | `MOLLIE_WEBHOOK_BASE_URL` | A public tunnel URL so Mollie can reach the webhook. |
 
@@ -51,7 +52,7 @@ Optional `.env` (see `.env.example`, values never committed):
 
 ## What is real vs simulated
 
-- **Real:** identity keys (stored hashed), the policy engine, approval binding (SHA-256 action digest, single use, 5-minute expiry), budget reservation and reconciliation, sub-agent delegation with no privilege escalation, the cascading kill switch, the hash-linked ledger, the OpenAI Responses adapter, and Mollie test-mode verification.
+- **Real:** identity keys (stored hashed), the policy engine, approval binding (SHA-256 action digest, single use, 5-minute expiry), budget reservation and reconciliation, sub-agent delegation with no privilege escalation, the cascading kill switch, the hash-linked ledger, OpenAI Responses and a second-provider Messages adapter, and Mollie test-mode verification.
 - **Simulated and labelled:** the email/CRM/refund tool adapters, and the model when no OpenAI key is set.
 - **Not built yet:** the second-provider adapter and real SSO (a local owner session stands in). See [PLAN.md](PLAN.md).
 
