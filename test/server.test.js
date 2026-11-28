@@ -6,9 +6,9 @@ import { createMaiamServer } from '../src/server.js';
 delete process.env.OPENAI_API_KEY; // tests never make paid calls
 delete process.env.MOLLIE_TEST_API_KEY;
 
-async function withMaiam(run) {
+async function withMaiam(run, options = {}) {
   let seeded;
-  const server = createMaiamServer({ onSeed: (value) => { seeded = value; }, ownerToken: 'test-owner-token' });
+  const server = createMaiamServer({ ...options, onSeed: (value) => { seeded = value; }, ownerToken: 'test-owner-token' });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await fetch(`${base}/`)).headers.get('set-cookie'), null, 'loading the page never grants a session');
@@ -85,6 +85,36 @@ test('model calls reserve budget first and block before dispatch when over the c
     const log = await types();
     assert.ok(log.includes('usage_reconciled') && log.includes('budget_blocked'));
     assert.equal((await owner('GET', '/api/state')).body.budget.reservedUsd, 0, 'blocked call leaves no reservation');
+  });
+});
+
+test('an owner-selected Claude agent uses the same governed budget and ledger path', async () => {
+  let generated;
+  await withMaiam(async ({ call, owner, types }) => {
+    const created = await owner('POST', '/api/agents', {
+      agentId: 'agent_claude', budgetUsd: 0.05, displayName: 'Claude Drafts', model: 'claude-test-model', provider: 'anthropic', tools: ['llm.generate']
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.agent.provider, 'anthropic');
+    assert.equal(created.body.agent.model, 'claude-test-model');
+
+    const action = { tool: 'llm.generate', args: { prompt: 'Draft a safe reply', maxOutputTokens: 40 } };
+    const proposed = await call('POST', '/api/v1/actions', { body: action, key: created.body.apiKey });
+    const executed = await call('POST', `/api/v1/actions/${proposed.body.decision.decisionId}/execute`, { body: action, key: created.body.apiKey });
+    assert.equal(executed.status, 200);
+    assert.equal(executed.body.result.provider, 'anthropic');
+    assert.deepEqual(generated, { maxOutputTokens: 40, model: 'claude-test-model', prompt: 'Draft a safe reply', provider: 'anthropic' });
+    assert.ok((await types()).includes('usage_reconciled'));
+
+    const invalid = await owner('POST', '/api/agents', {
+      agentId: 'agent_invalid_provider', budgetUsd: 0.05, displayName: 'Invalid', provider: 'unknown', tools: ['llm.generate']
+    });
+    assert.equal(invalid.status, 400);
+  }, {
+    llmGenerate: async (input) => {
+      generated = input;
+      return { model: input.model, provider: input.provider, text: 'A governed Claude draft.', usage: { inputTokens: 5, outputTokens: 7 } };
+    }
   });
 });
 

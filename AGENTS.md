@@ -61,7 +61,7 @@ Map:
 - `src/server.js`: HTTP routes, auth (agent Bearer keys, owner session via `/login?token=` printed at startup), decision store, execute gate, budget + Mollie wiring.
 - `src/policy-engine.js`: deterministic decisions, action digest binding, state machine (pending → approved | rejected → consumed).
 - `src/tools.js`: server-owned tool catalogue and risk. Add new tools here; adapters are simulated.
-- `src/llm.js`: OpenAI Responses API adapter (simulator without key). A Claude adapter belongs here with the same `generate()` shape.
+- `src/llm.js`: OpenAI Responses and Claude Messages adapters (labelled simulator without the selected provider key). All adapters return the same `generate()` shape and stay behind the shared budget and ledger gate.
 - `src/usage-budget.js`, `src/audit-ledger.js`, `src/agent-registry.js`, `src/mollie.js`, `src/canonical.js`: single-purpose modules.
 - `public/`: dashboard (no framework, strict CSP, polls `/api/state`). `scripts/agent.js`: demo agent.
 
