@@ -1,5 +1,24 @@
 # MAIAM Execution Plan
 
+## Status: `feat/mvp` (2026-11-28)
+
+`feat/mvp` sits on top of all three earlier branches, so **one PR `feat/mvp → main` merges everything**. Delete `docs/launch-pack`, `feat/policy-core` and `feat/dashboard-shell` after it merges.
+
+| Phase | State |
+|---|---|
+| P0 integrate | README, `.gitignore`, `.env.example` done. CI not added yet |
+| P1 control plane | **Done.** D1–D8, D10, D11 fixed; 17 tests |
+| P2 persistence | Not started (in memory). Next: `node:sqlite` |
+| P3 OpenAI + budget | **Done.** Responses API adapter, reserve-before-dispatch, labelled simulator without a key |
+| P4 Mollie | **Done (test mode).** Server-side status fetch; live keys refused. Real run needs `MOLLIE_TEST_API_KEY` |
+| P5 dashboard | **Done.** Real data only, gate, kill switch, ledger export |
+| P6 demo | **Done.** `npm run agent` walks the full story (see README) |
+| New | Sub-agent delegation (no privilege escalation) and a cascading kill switch |
+
+Next, in order: SQLite persistence → Claude adapter (same budget/ledger path) → MCP gateway mode → SSO.
+
+The audit below is kept as the record of what was fixed.
+
 Audited 2026-11-28 against `feat/dashboard-shell` (tip of the stack). Every defect below was reproduced against the running server, not inferred. Requirements live in [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md), the demo contract in [COMPETITION_RULES.md](COMPETITION_RULES.md), engineering rules in [AGENTS.md](AGENTS.md). This plan does not restate them; it says what is done, what is broken, and who builds what next.
 
 ## 1. Where the repo actually is
