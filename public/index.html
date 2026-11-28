@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#121110">
+    <title>MAIAM — Agent control</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <aside class="sidebar">
+        <a class="brand" href="#overview" aria-label="MAIAM home">
+          <svg class="cat-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M15 49V17l12 9 5-12 5 12 12-9v32c0 7-7 11-17 11S15 56 15 49Z" />
+            <circle cx="25" cy="40" r="3" /><circle cx="39" cy="40" r="3" />
+            <path d="M28 49c3 2 5 2 8 0" />
+          </svg>
+          <span>MAIAM</span>
+        </a>
+
+        <nav aria-label="Primary navigation">
+          <a class="nav-link active" href="#overview">Overview</a>
+          <a class="nav-link" href="#agents">Agents <span>03</span></a>
+          <a class="nav-link" href="#approvals">Approvals <span>01</span></a>
+          <a class="nav-link" href="#ledger">Audit ledger</a>
+          <a class="nav-link" href="#budget">Usage & budget</a>
+        </nav>
+
+        <div class="workspace-card">
+          <p>WORKSPACE</p>
+          <strong>Catnap Studio</strong>
+          <span>Control plane active</span>
+        </div>
+      </aside>
+
+      <section class="content" id="overview">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">CONTROL ROOM / TODAY</p>
+            <h1>Good morning, Gunadeep.</h1>
+          </div>
+          <div class="operator"><span class="operator-dot"></span> Owner online</div>
+        </header>
+
+        <section class="hero-grid" aria-label="MAIAM summary">
+          <article class="hero-card">
+            <div>
+              <p class="eyebrow">THE SENTINEL IS WATCHING</p>
+              <h2>Every agent action<br>has a human-shaped trail.</h2>
+              <p class="hero-copy">MAIAM verifies the agent, applies backend policy, and records what happened before anything consequential moves.</p>
+            </div>
+            <div class="sentinel" aria-hidden="true">
+              <svg viewBox="0 0 180 180">
+                <path d="M37 125V39l35 25L90 27l18 37 35-25v86c0 24-21 37-53 37s-53-13-53-37Z" />
+                <circle cx="69" cy="101" r="6" /><circle cx="111" cy="101" r="6" />
+                <path d="M78 122c8 6 16 6 24 0" />
+              </svg>
+            </div>
+          </article>
+          <article class="status-card">
+            <p class="eyebrow">PROTECTION STATUS</p>
+            <div class="status-value"><span></span> Enforcing</div>
+            <dl>
+              <div><dt>Active agents</dt><dd>03</dd></div>
+              <div><dt>Policies live</dt><dd>12</dd></div>
+              <div><dt>Open approvals</dt><dd>01</dd></div>
+            </dl>
+          </article>
+        </section>
+
+        <section class="workspace-grid">
+          <article class="panel action-panel" id="approvals">
+            <div class="panel-heading">
+              <div><p class="eyebrow">NEEDS YOUR EYES</p><h2>Approve an action</h2></div>
+              <span class="pill amber" id="decision-label">Waiting</span>
+            </div>
+            <div class="agent-row">
+              <div class="avatar">S</div>
+              <div><strong>Support Cat</strong><span>agent_support · Customer care</span></div>
+              <span class="risk">HIGH IMPACT</span>
+            </div>
+            <div class="action-detail">
+              <span>Proposed tool</span><strong>send_email</strong>
+              <span>Recipient</span><strong>customer@example.com</strong>
+            </div>
+            <p class="reason" id="reason">External customer communication requires owner approval.</p>
+            <div class="action-buttons">
+              <button class="button secondary" id="evaluate-button">Review policy</button>
+              <button class="button primary" id="approve-button" disabled>Approve action</button>
+            </div>
+          </article>
+
+          <article class="panel ledger-panel" id="ledger">
+            <div class="panel-heading">
+              <div><p class="eyebrow">EVIDENCE, NOT GUESSWORK</p><h2>Latest ledger events</h2></div>
+              <button class="text-button" id="refresh-events">Refresh</button>
+            </div>
+            <ol class="event-list" id="event-list">
+              <li><span class="event-icon neutral">⌁</span><div><strong>No events yet</strong><p>Review the policy to begin the trail.</p></div></li>
+            </ol>
+          </article>
+
+          <article class="panel budget-panel" id="budget">
+            <div class="panel-heading"><div><p class="eyebrow">OPENAI USAGE</p><h2>Budget, in view</h2></div><span class="pill">Demo data</span></div>
+            <div class="budget-number">€18.42 <span>/ €50.00</span></div>
+            <div class="meter"><span></span></div>
+            <div class="budget-notes"><span>37% reserved or spent</span><strong>€31.58 available</strong></div>
+            <p class="fine-print">Provider-reported usage and MAIAM cost estimates will remain visibly separate when the OpenAI connection is configured.</p>
+          </article>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
