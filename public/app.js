@@ -70,7 +70,7 @@ const isPending = (d) => d.status === 'pending_approval' && !d.expired;
 
 function renderChrome(state) {
   $('pills').replaceChildren(
-    h('span', { class: 'pill' }, h('span', { class: `dot ${state.llmMode === 'openai' ? 'ok' : 'warn'}` }), 'OpenAI ', h('b', {}, state.llmMode === 'openai' ? 'connected' : 'simulated')),
+    h('span', { class: 'pill' }, h('span', { class: `dot ${state.llmMode === 'openai' ? 'ok' : 'warn'}` }), 'MAIAM AI · OpenAI ', h('b', {}, state.llmMode === 'openai' ? 'connected' : 'simulated')),
     h('span', { class: 'pill' }, h('span', { class: `dot ${state.billing.mollie === 'test' ? 'ok' : 'warn'}` }), 'Mollie ', h('b', {}, state.billing.mollie === 'test' ? 'test mode' : 'not connected')),
     h('span', { class: 'pill' }, h('span', { class: `dot ${state.ledger.verified ? 'ok' : 'bad'}` }), 'Audit chain ', h('b', {}, state.ledger.verified ? 'verified' : 'BROKEN')));
   $('side-foot').replaceChildren(h('span', {}, 'Signed in as ', h('b', {}, 'workspace_owner')), h('span', {}, `Policy ${state.policyVersion}`));
@@ -449,7 +449,7 @@ const included = [
   ['Policy and approvals', ['Allow, needs approval or block, decided on the server', 'Risk set by MAIAM, never by the agent', 'Approval bound to the exact action, single use, expires in 5 minutes', 'Owner can grant or revoke any tool at any time']],
   ['Cost control', ['Per-agent and workspace spend caps', 'Worst case is held before the model call', 'Provider-reported usage and MAIAM estimate kept apart', 'Versioned rate card']],
   ['Audit log', ['Every decision, approval, execution, refusal, budget and payment event', 'Hash-linked chain you can verify at any time', 'Filter by agent, export as JSON', 'Correlation ID ties each action together'], ],
-  ['Planned, not built yet', ['Persistent storage (today it lives in memory)', 'Single sign-on and multiple owners', 'A second model provider and MCP gateway mode', 'Cost optimization: model routing and spend anomaly alerts']]
+  ['Planned, not built yet', ['Single sign-on and multiple owners', 'Cost optimization: model routing and spend anomaly alerts']]
 ];
 
 function renderPlans(state) {
@@ -460,22 +460,24 @@ function renderPlans(state) {
 
   const upgrade = proActive
     ? h('button', { class: 'button ghost block', disabled: true }, 'Current plan')
-    : h('button', { class: 'button accent block', disabled: billing.mollie !== 'test', onclick: upgradeNow }, 'Upgrade with Mollie (test mode)');
+    : h('button', { class: 'button accent block', disabled: billing.mollie !== 'test', onclick: upgradeNow }, 'Open test checkout');
 
   $('plans').replaceChildren(
     h('article', { class: `plan${proActive ? '' : ' current'}` },
       h('h2', {}, free.label),
       h('div', { class: 'price' }, '€0', h('small', {}, ' /month')),
-      h('p', {}, 'Everything below, with a small spend cap for trying MAIAM.'),
-      h('ul', {}, h('li', {}, `${usd(free.workspaceUsd)} workspace spend cap`), h('li', {}, 'All identity, policy and audit features'), h('li', {}, 'Simulated model when no OpenAI key is set')),
+      h('p', {}, 'All MAIAM access controls are included. The cap keeps a workspace safe while testing.'),
+      h('ul', {}, h('li', {}, `${usd(free.workspaceUsd)} workspace spend cap`), h('li', {}, 'All identity, policy and audit features'), h('li', {}, 'MAIAM AI powered by OpenAI (simulated until a key is connected)')),
       proActive ? h('button', { class: 'button ghost block', disabled: true }, 'Included') : h('button', { class: 'button ghost block', disabled: true }, 'Current plan')),
     h('article', { class: `plan${proActive ? ' current' : ''}` },
       h('h2', {}, pro.label, ' ', h('span', { class: 'tag' }, 'Test mode')),
       h('div', { class: 'price' }, `€${pro.priceEur}`, h('small', {}, ' /month')),
-      h('p', {}, 'More headroom for real agent work. Checked out through Mollie.'),
-      h('ul', {}, h('li', {}, `${usd(pro.workspaceUsd)} workspace spend cap`), h('li', {}, 'Everything in Free'), h('li', {}, 'Granted only after MAIAM verifies the payment with Mollie')),
+      h('p', {}, 'Optional test checkout for a larger workspace spend cap. It does not remove or unlock MAIAM safety controls.'),
+      h('ul', {}, h('li', {}, `${usd(pro.workspaceUsd)} workspace spend cap`), h('li', {}, 'Everything in Free'), h('li', {}, 'Granted only after MAIAM verifies the test payment server-side')),
       upgrade,
-      billing.mollie === 'test' ? null : h('p', {}, 'Add a Mollie test key (MOLLIE_TEST_API_KEY=test_…) to enable checkout. Live keys are refused.')),
+      billing.mollie === 'test'
+        ? h('p', {}, 'Test mode only. No live payment is possible here.')
+        : h('p', {}, 'Checkout is optional and currently unavailable. Add a Mollie test key to demonstrate it; live keys are refused.')),
     h('article', { class: 'plan later' },
       h('h2', {}, 'Team'),
       h('div', { class: 'price' }, 'Per agent'),
