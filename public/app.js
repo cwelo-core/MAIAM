@@ -457,6 +457,57 @@ function renderSpend(state) {
   })));
 }
 
+/* ---------- policies ---------- */
+
+const readableDecision = {
+  allow: 'Allow automatically',
+  approval_required: 'Require approval',
+  block: 'Block'
+};
+
+function scopeText(values, noun) {
+  if (!values?.length || values.includes('*')) return `Any ${noun}`;
+  return values.join(', ');
+}
+
+function conditionText(condition) {
+  const { field, operator, value } = condition;
+  const shown = Array.isArray(value) ? value.map((item) => JSON.stringify(item)).join(', ') : JSON.stringify(value);
+  const operatorText = { equals: '=', in: 'is one of', '>': '>', '>=': '>=', '<': '<', '<=': '<=' }[operator] ?? operator;
+  return operator === 'in' ? `${field} ${operatorText} [${shown}]` : `${field} ${operatorText} ${shown}`;
+}
+
+function renderPolicy(state) {
+  const { rules = [], version } = state.policy ?? {};
+  $('policy-version').textContent = version ?? state.policyVersion ?? 'Current policy';
+  $('policy-count').textContent = `${rules.length} ordered rule${rules.length === 1 ? '' : 's'} · default block`;
+
+  if (!rules.length) {
+    $('policy-rules').replaceChildren(h('li', { class: 'empty-policy' }, h('strong', {}, 'No rules are active.'), 'MAIAM will block every action until an owner publishes a rule.'));
+  } else {
+    $('policy-rules').replaceChildren(...rules.map((rule, index) => {
+      const conditions = rule.arguments?.length ? rule.arguments.map(conditionText).join(' AND ') : 'Any arguments';
+      return h('li', { class: `policy-rule ${rule.decision}` },
+        h('span', { class: 'policy-order mono' }, String(index + 1).padStart(2, '0')),
+        h('div', { class: 'policy-main' },
+          h('div', { class: 'policy-title' }, h('strong', {}, readableDecision[rule.decision] ?? rule.decision), h('code', {}, rule.id)),
+          h('p', { class: 'policy-match' }, h('span', {}, scopeText(rule.agentIds, 'agent')), h('i', {}, 'can use'), h('code', {}, scopeText(rule.tools, 'tool')), h('i', {}, 'when'), h('span', { class: 'mono' }, conditions)),
+          h('p', { class: 'policy-reason' }, rule.reason)),
+        h('span', { class: `badge ${rule.decision}` }, decisionLabel[rule.decision]));
+    }));
+  }
+
+  const frameworkCounts = new Map();
+  state.agents.forEach((agent) => {
+    const framework = agent.framework ?? 'custom';
+    frameworkCounts.set(framework, (frameworkCounts.get(framework) ?? 0) + 1);
+  });
+  const rows = [...frameworkCounts.entries()];
+  $('policy-frameworks').replaceChildren(...(rows.length ? rows.map(([framework, count]) => h('div', { class: 'framework-row' },
+    h('div', {}, h('strong', {}, framework), h('span', {}, `${count} registered agent${count === 1 ? '' : 's'}`)),
+    h('span', { class: 'badge allow' }, 'Governed'))) : [h('div', { class: 'empty-policy' }, h('strong', {}, 'No agents registered yet.'), 'Register an agent to attach its framework to the shared enforcement trail.')]));
+}
+
 /* ---------- plans ---------- */
 
 const included = [
@@ -514,8 +565,8 @@ async function upgradeNow(event) {
 
 /* ---------- pages + refresh ---------- */
 
-const pages = ['overview', 'access', 'approvals', 'spend', 'ledger', 'plans'];
-const titles = { access: 'Access map', approvals: 'Approvals', ledger: 'Audit log', overview: 'Overview', plans: 'Plans', spend: 'Spend' };
+const pages = ['overview', 'access', 'policy', 'approvals', 'spend', 'ledger', 'plans'];
+const titles = { access: 'Access map', approvals: 'Approvals', ledger: 'Audit log', overview: 'Overview', plans: 'Plans', policy: 'Policies', spend: 'Spend' };
 let locked = false;
 
 function currentPage() {
@@ -544,6 +595,7 @@ async function refresh() {
     renderActivity(latest);
     renderFeed(latest);
     renderAccess(latest);
+    renderPolicy(latest);
     renderSpend(latest);
     renderLedger(latest);
     renderPlans(latest);

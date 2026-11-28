@@ -23,6 +23,7 @@
         <nav aria-label="Pages">
           <span class="nav-label">Control</span>
           <a href="#access" data-nav="access"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/></svg>Access map</a>
+          <a href="#policy" data-nav="policy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Policies</a>
           <a href="#approvals" data-nav="approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>Approvals <b class="nav-badge" id="nav-pending" hidden></b></a>
           <span class="nav-label">Evidence</span>
           <a href="#spend" data-nav="spend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Spend</a>
@@ -107,6 +108,33 @@
               </section>
               <section class="card inspector" aria-live="polite"><div id="inspector"></div></section>
             </div>
+          </section>
+
+          <!-- Policies -->
+          <section class="page" data-page="policy" hidden>
+            <header class="page-head"><span class="eyebrow">COMPANY AUTHORITY</span><h1>Policies</h1><p>One set of company rules, enforced by MAIAM before any connected agent framework can run an action.</p></header>
+            <section class="card policy-intro">
+              <div class="card-body">
+                <div>
+                  <span class="policy-kicker">SERVER-OWNED RULE SET</span>
+                  <h2 id="policy-version"></h2>
+                  <p>Rules are evaluated in the order shown. The first match wins. If nothing matches, MAIAM blocks the action.</p>
+                </div>
+                <div class="policy-bindings" aria-label="What each policy decision is bound to">
+                  <div><strong>Identity</strong><span>Verified from the agent key</span></div>
+                  <div><strong>Exact action</strong><span>Bound to a request digest</span></div>
+                  <div><strong>Policy version</strong><span>Old approvals are invalidated</span></div>
+                </div>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-head"><h2>Enforcement order</h2><span class="hint" id="policy-count"></span></div>
+              <div class="card-body"><ol class="policy-rules" id="policy-rules"></ol></div>
+            </section>
+            <section class="card">
+              <div class="card-head"><h2>Framework-neutral authority</h2><span class="hint">The rule follows the action, not the framework.</span></div>
+              <div class="card-body"><div class="framework-list" id="policy-frameworks"></div></div>
+            </section>
           </section>
 
           <!-- Approvals -->

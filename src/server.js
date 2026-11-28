@@ -12,7 +12,7 @@ import { createPayment, fetchPayment, mollieConfigured } from './mollie.js';
 import {
   Decision, DecisionStateError, PolicyValidationError, actionDigest, approveDecision, consumeDecision, evaluateAction, mayExecute, normalizePolicyRules, rejectDecision
 } from './policy-engine.js';
-import { riskOf, toolCatalog } from './tools.js';
+import { riskOf, ToolContractError, toolCatalog, validateToolArguments } from './tools.js';
 import { BudgetExceededError, createRateCard, createUsageBudget } from './usage-budget.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -244,7 +244,15 @@ export function createMaiamServer({
       return mcpReply(message.id, {
         tools: agent.allowedTools.map((tool) => ({
           description: `Governed by MAIAM. Server-owned risk: ${riskOf(tool)}.`,
-          inputSchema: { additionalProperties: true, properties: {}, type: 'object' },
+          inputSchema: {
+            additionalProperties: false,
+            properties: Object.fromEntries(Object.entries(toolCatalog[tool]?.arguments ?? {}).map(([name, rule]) => [name, {
+              maximum: rule.maximum,
+              minimum: rule.minimum,
+              type: rule.type
+            }])),
+            type: 'object'
+          },
           name: tool
         }))
       });
@@ -283,6 +291,14 @@ export function createMaiamServer({
     const action = { agentId: agent.agentId, args, risk: riskOf(tool), tool };
     let decision;
 
+    try {
+      validateToolArguments(tool, args);
+    } catch (error) {
+      if (!(error instanceof ToolContractError)) throw error;
+      audit('action_rejected', { agentId: agent.agentId, payload: { reason: error.message, tool } });
+      throw new HttpError(400, 'Action arguments do not satisfy the server-owned tool contract.');
+    }
+
     if (agent.status !== 'active') {
       decision = evaluateAction({ action, policyVersion: currentPolicyVersion(), rules: [{ id: 'agent-suspended', agentIds: ['*'], tools: ['*'], decision: Decision.BLOCK, reason: 'Agent is suspended by its owner.' }] });
     } else if (!agent.allowedTools.includes(tool)) {
@@ -311,6 +327,13 @@ export function createMaiamServer({
       audit('execution_refused', { agentId: agent.agentId, correlationId, payload: { reason, submittedDigest: actionDigest(action), tool } });
       throw new HttpError(403, reason);
     };
+
+    try {
+      validateToolArguments(tool, args);
+    } catch (error) {
+      if (error instanceof ToolContractError) refuse('Action arguments do not satisfy the server-owned tool contract.');
+      throw error;
+    }
 
     if (agent.status !== 'active') refuse('Agent is suspended by its owner.');
     if (!agent.allowedTools.includes(tool)) refuse('Tool is no longer declared for this agent. Access was revoked.');
