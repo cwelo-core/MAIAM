@@ -160,7 +160,7 @@ test('state exposes the server-computed policy outcome for each tool', async () 
   });
 });
 
-test('SQLite keeps agent identity, decisions, and a verifiable ledger after a restart', async () => {
+test('SQLite keeps governed state, identity, decisions, and a verifiable ledger after a restart', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'maiam-persistence-'));
   const databasePath = join(directory, 'maiam.sqlite');
   let server;
@@ -169,7 +169,10 @@ test('SQLite keeps agent identity, decisions, and a verifiable ledger after a re
   const start = async () => {
     server = createMaiamServer({
       databasePath,
-      onSeed: (value) => { seeded ??= value; },
+      onSeed: (value) => {
+        assert.ok(value, 'an existing database must not be seeded with a new key');
+        seeded ??= value;
+      },
       ownerToken: 'restart-owner-token'
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -186,6 +189,15 @@ test('SQLite keeps agent identity, decisions, and a verifiable ledger after a re
     });
     assert.equal(proposed.status, 201);
     const firstDecision = (await proposed.json()).decision;
+
+    const firstOwnerLogin = await fetch(`${firstBase}/login?token=restart-owner-token`, { redirect: 'manual' });
+    const firstOwnerCookie = firstOwnerLogin.headers.get('set-cookie').split(';')[0];
+    const revoked = await fetch(`${firstBase}/api/agents/agent_support/tools`, {
+      body: JSON.stringify({ tool: 'email.send', enabled: false }),
+      headers: { 'content-type': 'application/json', cookie: firstOwnerCookie },
+      method: 'POST'
+    });
+    assert.equal(revoked.status, 200);
     await stop();
 
     const secondBase = await start();
@@ -200,6 +212,18 @@ test('SQLite keeps agent identity, decisions, and a verifiable ledger after a re
     const persistedState = await state.json();
     assert.equal(persistedState.ledger.verified, true, 'the persisted hash chain still verifies');
     assert.ok(persistedState.decisions.some((decision) => decision.decisionId === firstDecision.decisionId));
+    assert.equal(
+      persistedState.agents.find((agent) => agent.agentId === 'agent_support').tools.some(({ tool }) => tool === 'email.send'),
+      false,
+      'owner tool revocations survive a restart'
+    );
+
+    const revokedProposal = await fetch(`${secondBase}/api/v1/actions`, {
+      body: JSON.stringify(email),
+      headers: { authorization: `Bearer ${seeded.apiKey}`, 'content-type': 'application/json' },
+      method: 'POST'
+    });
+    assert.equal((await revokedProposal.json()).decision.decision, 'block', 'restarted server enforces the persisted revocation');
 
     await stop();
     const database = await readFile(databasePath);
