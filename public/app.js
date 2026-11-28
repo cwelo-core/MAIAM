@@ -449,7 +449,7 @@ const included = [
   ['Policy and approvals', ['Allow, needs approval or block, decided on the server', 'Risk set by MAIAM, never by the agent', 'Approval bound to the exact action, single use, expires in 5 minutes', 'Owner can grant or revoke any tool at any time']],
   ['Cost control', ['Per-agent and workspace spend caps', 'Worst case is held before the model call', 'Provider-reported usage and MAIAM estimate kept apart', 'Versioned rate card']],
   ['Audit log', ['Every decision, approval, execution, refusal, budget and payment event', 'Hash-linked chain you can verify at any time', 'Filter by agent, export as JSON', 'Correlation ID ties each action together'], ],
-  ['Planned, not built yet', ['Persistent storage (today it lives in memory)', 'Single sign-on and multiple owners', 'Claude provider adapter and MCP gateway mode', 'Cost optimization: model routing and spend anomaly alerts']]
+  ['Planned, not built yet', ['Persistent storage (today it lives in memory)', 'Single sign-on and multiple owners', 'A second model provider and MCP gateway mode', 'Cost optimization: model routing and spend anomaly alerts']]
 ];
 
 function renderPlans(state) {
