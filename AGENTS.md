@@ -32,3 +32,22 @@
 
 - Preserve MAIAM's black cat mascot and restrained high-contrast visual language.
 - Avoid generic AI-gradient imagery and copied competitor visual assets or text.
+
+## Handoff for coding agents (Codex / ChatGPT / Claude)
+
+Read README.md (what's real vs simulated) and PLAN.md (status + next phases) first.
+
+Map:
+- `src/server.js`: HTTP routes, auth (agent Bearer keys, owner session via `/login?token=` printed at startup), decision store, execute gate, budget + Mollie wiring.
+- `src/policy-engine.js`: deterministic decisions, action digest binding, state machine (pending → approved | rejected → consumed).
+- `src/tools.js`: server-owned tool catalogue and risk. Add new tools here; adapters are simulated.
+- `src/llm.js`: OpenAI Responses API adapter (simulator without key). A Claude adapter belongs here with the same `generate()` shape.
+- `src/usage-budget.js`, `src/audit-ledger.js`, `src/agent-registry.js`, `src/mollie.js`, `src/canonical.js`: single-purpose modules.
+- `public/`: dashboard (no framework, strict CSP, polls `/api/state`). `scripts/agent.js`: demo agent.
+
+Rules for changes:
+- `npm test` must stay green. Add a test in `test/server.test.js` for any new security behaviour.
+- Never move a decision into the browser. Never take identity, risk, or approver from a request body.
+- No new dependencies without a reason a few lines of Node can't cover.
+
+Next tasks, in order: SQLite persistence via `node:sqlite` (P2) → Claude adapter in `src/llm.js` → MCP gateway mode (proxy MCP tool calls through `POST /api/v1/actions`) → real SSO replacing the token link → CI running `node --test`.

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -82,7 +82,7 @@ function cookie(request, name) {
     .find(([key]) => key === name)?.[1];
 }
 
-export function createMaiamServer({ seed = true, onSeed } = {}) {
+export function createMaiamServer({ seed = true, onSeed, ownerToken = process.env.MAIAM_OWNER_TOKEN ?? randomBytes(18).toString('base64url') } = {}) {
   const agents = new AgentRegistry();
   const ledger = new AuditLedger();
   const decisions = new Map(); // decisionId -> { action, decision, execution }
@@ -95,6 +95,7 @@ export function createMaiamServer({ seed = true, onSeed } = {}) {
   const billing = { plan: 'free', payments: new Map() }; // paymentId -> { status, granted }
   // ponytail: single local owner session stands in for real SSO; it is only issued to a page served by this process.
   const ownerSession = randomBytes(32).toString('base64url');
+  const loginToken = ownerToken; // printed to the server console only; agents never see it
 
   const audit = (type, { actor = 'maiam', agentId = null, correlationId = randomUUID(), payload = {} } = {}) =>
     ledger.append({ actor, agentId, correlationId, payload, policyVersion, type });
@@ -409,7 +410,19 @@ export function createMaiamServer({ seed = true, onSeed } = {}) {
 
   return createServer(async (request, response) => {
     try {
-      const { pathname } = new URL(request.url, 'http://localhost');
+      // DNS-rebinding guard: only answer to loopback host names.
+      if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.host ?? '')) {
+        throw new HttpError(421, 'Unexpected host.');
+      }
+      const { pathname, searchParams } = new URL(request.url, 'http://localhost');
+
+      // ponytail: token-in-link login for the local demo; replace with SSO for multi-user.
+      if (request.method === 'GET' && pathname === '/login') {
+        if (!safeEqual(searchParams.get('token') ?? '', loginToken)) throw new HttpError(401, 'Invalid owner token. Use the link printed by the server.');
+        response.writeHead(303, { location: '/', 'set-cookie': `maiam_session=${ownerSession}; HttpOnly; SameSite=Strict; Path=/` });
+        response.end();
+        return;
+      }
       const staticFile = request.method === 'GET' && staticFiles[pathname];
 
       if (staticFile) {
@@ -418,7 +431,6 @@ export function createMaiamServer({ seed = true, onSeed } = {}) {
           'content-type': staticFile[1],
           'x-content-type-options': 'nosniff'
         };
-        if (pathname === '/') headers['set-cookie'] = `maiam_session=${ownerSession}; HttpOnly; SameSite=Strict; Path=/`;
         response.writeHead(200, headers);
         response.end(await readFile(join(root, 'public', staticFile[0])));
         return;
@@ -458,14 +470,19 @@ export function createMaiamServer({ seed = true, onSeed } = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 3000);
+  const ownerToken = process.env.MAIAM_OWNER_TOKEN ?? randomBytes(18).toString('base64url');
   const server = createMaiamServer({
+    ownerToken,
     onSeed: async ({ agent, apiKey }) => {
       // Dev convenience: the demo agent script reads its key from here. Gitignored.
-      await mkdir(join(root, '.maiam'), { recursive: true });
-      await writeFile(join(root, '.maiam', 'dev-agent.json'), JSON.stringify({ agentId: agent.agentId, apiKey }, null, 2));
+      const file = join(root, '.maiam', 'dev-agent.json');
+      await mkdir(join(root, '.maiam'), { mode: 0o700, recursive: true });
+      await rm(file, { force: true }); // so the owner-only mode applies on every write
+      await writeFile(file, JSON.stringify({ agentId: agent.agentId, apiKey }, null, 2), { mode: 0o600 });
     }
   });
   server.listen(port, '127.0.0.1', () => {
-    console.log(`MAIAM control plane → http://localhost:${port}  (LLM: ${llmMode()})`);
+    console.log(`MAIAM control plane (LLM: ${llmMode()})`);
+    console.log(`Owner sign-in → http://localhost:${port}/login?token=${ownerToken}`);
   });
 }

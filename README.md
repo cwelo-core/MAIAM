@@ -17,7 +17,7 @@
 ## Run it (Node 22+, no dependencies)
 
 ```bash
-npm start                 # dashboard at http://localhost:3000 (PORT=4317 npm start to change)
+npm start                 # prints an owner sign-in link; open it (PORT=4317 npm start to change port)
 npm run agent             # in a second terminal: the demo agent, press Enter per step
 npm test                  # 17 tests that prove the security claims
 ```

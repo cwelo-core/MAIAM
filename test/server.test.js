@@ -8,10 +8,12 @@ delete process.env.MOLLIE_TEST_API_KEY;
 
 async function withMaiam(run) {
   let seeded;
-  const server = createMaiamServer({ onSeed: (value) => { seeded = value; } });
+  const server = createMaiamServer({ onSeed: (value) => { seeded = value; }, ownerToken: 'test-owner-token' });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const ownerCookie = (await fetch(`${base}/`)).headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(`${base}/`)).headers.get('set-cookie'), null, 'loading the page never grants a session');
+  assert.equal((await fetch(`${base}/login?token=guess`, { redirect: 'manual' })).status, 401);
+  const ownerCookie = (await fetch(`${base}/login?token=test-owner-token`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
   const call = async (method, path, { body, key, owner } = {}) => {
     const headers = { 'content-type': 'application/json' };
     if (key) headers.authorization = `Bearer ${key}`;

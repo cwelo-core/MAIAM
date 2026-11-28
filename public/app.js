@@ -220,7 +220,7 @@ async function refresh() {
     renderSpend(state);
     renderLedger(state);
   } catch (error) {
-    toast(`Control plane unreachable: ${error.message}`);
+    toast(error.message.includes('Owner session') ? 'Sign in with the owner link printed in the server terminal.' : `Control plane unreachable: ${error.message}`);
   }
 }
 
