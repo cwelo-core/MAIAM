@@ -52,7 +52,7 @@ Optional `.env` (see `.env.example`, values never committed):
 
 - **Real:** identity keys (stored hashed), the policy engine, approval binding (SHA-256 action digest, single use, 5-minute expiry), budget reservation and reconciliation, sub-agent delegation with no privilege escalation, the cascading kill switch, the hash-linked ledger, the OpenAI Responses adapter, and Mollie test-mode verification.
 - **Simulated and labelled:** the email/CRM/refund tool adapters, and the model when no OpenAI key is set.
-- **Not built yet:** persistence (state is in memory), the Claude adapter, real SSO (a local owner session stands in). See [PLAN.md](PLAN.md).
+- **Not built yet:** persistence (state is in memory), the second-provider adapter, real SSO (a local owner session stands in). See [PLAN.md](PLAN.md).
 
 ## Team workflow
 

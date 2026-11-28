@@ -15,7 +15,7 @@
 | P6 demo | **Done.** `npm run agent` walks the full story (see README) |
 | New | Sub-agent delegation (no privilege escalation) and a cascading kill switch |
 
-Next, in order: SQLite persistence → Claude adapter (same budget/ledger path) → MCP gateway mode → SSO.
+Next, in order: SQLite persistence → second-provider adapter (same budget/ledger path) → MCP gateway mode → SSO.
 
 The audit below is kept as the record of what was fixed.
 

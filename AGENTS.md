@@ -53,7 +53,7 @@
 - Preserve MAIAM's black cat mascot and restrained high-contrast visual language.
 - Avoid generic AI-gradient imagery and copied competitor visual assets or text.
 
-## Handoff for coding agents (Codex / ChatGPT / Claude)
+## Handoff for coding agents (Codex / ChatGPT)
 
 Read README.md (what's real vs simulated) and PLAN.md (status + next phases) first.
 
@@ -61,7 +61,7 @@ Map:
 - `src/server.js`: HTTP routes, auth (agent Bearer keys, owner session via `/login?token=` printed at startup), decision store, execute gate, budget + Mollie wiring.
 - `src/policy-engine.js`: deterministic decisions, action digest binding, state machine (pending → approved | rejected → consumed).
 - `src/tools.js`: server-owned tool catalogue and risk. Add new tools here; adapters are simulated.
-- `src/llm.js`: OpenAI Responses API adapter (simulator without key). A Claude adapter belongs here with the same `generate()` shape.
+- `src/llm.js`: OpenAI Responses API adapter (simulator without key). A second-provider adapter belongs here with the same `generate()` shape.
 - `src/usage-budget.js`, `src/audit-ledger.js`, `src/agent-registry.js`, `src/mollie.js`, `src/canonical.js`: single-purpose modules.
 - `public/`: dashboard (no framework, strict CSP, polls `/api/state`). `scripts/agent.js`: demo agent.
 
@@ -70,4 +70,12 @@ Rules for changes:
 - Never move a decision into the browser. Never take identity, risk, or approver from a request body.
 - No new dependencies without a reason a few lines of Node can't cover.
 
-Next tasks, in order: SQLite persistence via `node:sqlite` (P2) → Claude adapter in `src/llm.js` → MCP gateway mode (proxy MCP tool calls through `POST /api/v1/actions`) → real SSO replacing the token link → CI running `node --test`.
+Next tasks, in order: SQLite persistence via `node:sqlite` (P2) → second-provider adapter in `src/llm.js` → MCP gateway mode (proxy MCP tool calls through `POST /api/v1/actions`) → real SSO replacing the token link → CI running `node --test`.
+
+## Parallel work lanes (avoid collisions)
+
+- **UI lane** (`public/*` only): dashboard pages, access map, styling. Never edits `src/` or `test/`.
+- **Backend lane** (`src/*`, `test/*`, `scripts/*`): routes, persistence, providers, tests. Never edits `public/`.
+- The contract between lanes is `GET /api/state` plus the routes in `src/server.js`. If you change a response shape, update `public/app.js` in the same PR or say so in the PR body.
+- One branch and one PR per task. Branch from the latest `feat/mvp`; run `git pull --rebase` before pushing. Do not force-push shared branches.
+- `npm test` must pass before every push.

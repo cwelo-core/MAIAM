@@ -127,3 +127,32 @@ test('static assets and request limits', async () => {
     assert.equal((await agent('POST', '/api/v1/actions', { tool: 'x'.repeat(70000) })).status, 413);
   });
 });
+
+test('owner can revoke tools: it cascades to sub-agents and kills approved-but-unrun decisions', async () => {
+  await withMaiam(async ({ agent, owner }) => {
+    const child = await agent('POST', '/api/v1/agents/delegate', { displayName: 'Helper', tools: ['crm.lookup'], budgetUsd: 0.01 });
+    const { body } = await agent('POST', '/api/v1/actions', email);
+    const id = body.decision.decisionId;
+    await owner('POST', `/api/decisions/${id}/approve`);
+
+    assert.equal((await agent('POST', '/api/agents/agent_support/tools', { tool: 'email.send', enabled: false })).status, 401, 'agents cannot edit access');
+    assert.equal((await owner('POST', '/api/agents/agent_support/tools', { tool: 'email.send', enabled: false })).status, 200);
+    assert.equal((await agent('POST', `/api/v1/actions/${id}/execute`, email)).status, 403, 'approval does not outlive revoked access');
+
+    assert.equal((await owner('POST', '/api/agents/agent_support/tools', { tool: 'crm.lookup', enabled: false })).status, 200);
+    const state = (await owner('GET', '/api/state')).body;
+    assert.deepEqual(state.agents.find((a) => a.parentId).tools, [], 'revocation cascaded to the sub-agent');
+
+    const regrant = await owner('POST', `/api/agents/${child.body.agent.agentId}/tools`, { tool: 'crm.lookup', enabled: true });
+    assert.equal(regrant.status, 403, 'a sub-agent cannot be granted what its parent lacks');
+  });
+});
+
+test('state exposes the server-computed policy outcome for each tool', async () => {
+  await withMaiam(async ({ owner }) => {
+    const { tools } = (await owner('GET', '/api/state')).body;
+    assert.deepEqual(Object.fromEntries(tools.map((t) => [t.tool, t.outcome])), {
+      'crm.lookup': 'allow', 'db.drop_table': 'block', 'email.send': 'approval_required', 'llm.generate': 'allow', 'payments.refund': 'block'
+    });
+  });
+});

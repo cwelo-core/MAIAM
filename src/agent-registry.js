@@ -84,6 +84,17 @@ export class AgentRegistry {
     return this.#setStatus(agentId, 'suspended');
   }
 
+  // Owner-managed access: grant or revoke one declared tool.
+  setTool(agentId, tool, enabled) {
+    const agent = this.get(agentId);
+    if (!agent) throw new Error('Unknown agent identity.');
+    const tools = new Set(agent.allowedTools);
+    if (enabled) tools.add(tool); else tools.delete(tool);
+    const updated = Object.freeze({ ...agent, allowedTools: Object.freeze([...tools]) });
+    this.#agents.set(agentId, updated);
+    return updated;
+  }
+
   resume(agentId) {
     return this.#setStatus(agentId, 'active');
   }

@@ -113,6 +113,9 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
   }) : null;
   onSeed?.(seeded);
 
+  // What policy would do if this agent holds this tool. Computed server-side so the UI never re-implements policy.
+  const outcomeOf = (agentId, tool) => evaluateAction({ action: { agentId, args: {}, risk: riskOf(tool), tool }, policyVersion, rules }).decision;
+
   function storeDecision(record) {
     decisions.set(record.decision.decisionId, record);
     if (decisions.size > MAX_DECISIONS) decisions.delete(decisions.keys().next().value);
@@ -176,6 +179,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     };
 
     if (agent.status !== 'active') refuse('Agent is suspended by its owner.');
+    if (!agent.allowedTools.includes(tool)) refuse('Tool is no longer declared for this agent. Access was revoked.');
     if (record.decision.status === 'consumed') refuse('This decision was already used. Each approval runs exactly once.');
     if (record.decision.actionDigest !== actionDigest(action)) refuse('Action differs from what was evaluated. Changed arguments need a new decision.');
     if (!mayExecute({ action, decision: record.decision })) refuse(`Decision does not permit execution (${record.decision.decision}, ${record.decision.status}).`);
@@ -313,7 +317,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
         const b = budget.snapshot(agent.agentId);
         return {
           agentId: agent.agentId, parentId: agent.parentId, displayName: agent.displayName, ownerId: agent.ownerId, status: agent.status,
-          tools: agent.allowedTools.map((tool) => ({ risk: riskOf(tool), tool })),
+          tools: agent.allowedTools.map((tool) => ({ outcome: outcomeOf(agent.agentId, tool), risk: riskOf(tool), tool })),
           budget: { limitUsd: microsToUsd(b.limitMicros), committedUsd: microsToUsd(b.committedMicros), reservedUsd: microsToUsd(b.reservedMicros) }
         };
       }),
@@ -338,7 +342,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
       billing: { mollie: safeMollieState(), payments: [...billing.payments.entries()].map(([id, p]) => ({ id, ...p })), plan: billing.plan, plans: PLANS },
       llmMode: llmMode(),
       policyVersion,
-      tools: Object.entries(toolCatalog).map(([tool, { label, risk }]) => ({ label, risk, tool }))
+      tools: Object.entries(toolCatalog).map(([tool, { label, risk }]) => ({ label, outcome: outcomeOf('catalogue', tool), risk, tool }))
     };
   }
 
@@ -396,6 +400,28 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
         throw new HttpError(400, error.message);
       }
     }],
+    ['POST', /^\/api\/agents\/([\w-]+)\/tools$/, async (req, [id]) => {
+      const owner = requireOwner(req);
+      const { tool, enabled } = await readJson(req);
+      const agent = agents.get(id);
+      if (!agent) throw new HttpError(404, 'Unknown agent.');
+      if (!toolCatalog[tool]) throw new HttpError(400, 'Unknown tool.');
+      if (typeof enabled !== 'boolean') throw new HttpError(400, 'enabled must be true or false.');
+      if (enabled) {
+        const parent = agent.parentId ? agents.get(agent.parentId) : null;
+        if (parent && !parent.allowedTools.includes(tool)) throw new HttpError(403, 'Privilege escalation refused: the parent agent does not hold this tool.');
+        if (!agent.allowedTools.includes(tool)) {
+          agents.setTool(id, tool, true);
+          audit('tool_granted', { actor: owner, agentId: id, payload: { tool } });
+        }
+        return [200, { agent: agents.get(id) }];
+      }
+      // Revoking cascades so a sub-agent can never hold more than its parent.
+      const affected = [id, ...descendantsOf(id)].filter((agentId) => agents.get(agentId).allowedTools.includes(tool));
+      affected.forEach((agentId) => agents.setTool(agentId, tool, false));
+      if (affected.length) audit('tool_revoked', { actor: owner, agentId: id, payload: { cascade: affected.filter((agentId) => agentId !== id), tool } });
+      return [200, { agent: agents.get(id) }];
+    }],
     ['POST', /^\/api\/agents\/([\w-]+)\/(suspend|resume)$/, async (req, [id, verb]) => {
       const owner = requireOwner(req);
       if (!agents.get(id)) throw new HttpError(404, 'Unknown agent.');
@@ -419,7 +445,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
       // ponytail: token-in-link login for the local demo; replace with SSO for multi-user.
       if (request.method === 'GET' && pathname === '/login') {
         if (!safeEqual(searchParams.get('token') ?? '', loginToken)) throw new HttpError(401, 'Invalid owner token. Use the link printed by the server.');
-        response.writeHead(303, { location: '/', 'set-cookie': `maiam_session=${ownerSession}; HttpOnly; SameSite=Strict; Path=/` });
+        response.writeHead(303, { location: '/', 'set-cookie': `maiam_session=${ownerSession}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800` });
         response.end();
         return;
       }
