@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { AgentRegistry } from './agent-registry.js';
 import { AuditLedger } from './audit-ledger.js';
 import { SqlitePersistence } from './persistence.js';
-import { generate, llmMode } from './llm.js';
+import { defaultModelConfiguration, generate, llmMode, normalizeModelConfiguration } from './llm.js';
 import { createPayment, fetchPayment, mollieConfigured } from './mollie.js';
 import {
   Decision, DecisionStateError, PolicyValidationError, actionDigest, approveDecision, consumeDecision, evaluateAction, mayExecute, normalizePolicyRules, rejectDecision
@@ -83,12 +83,20 @@ function cookie(request, name) {
 }
 
 export function createMaiamServer({
+  agentModelConfigurations = {},
   databasePath = null,
   onSeed,
   ownerToken = process.env.MAIAM_OWNER_TOKEN ?? randomBytes(18).toString('base64url'),
   persistence = databasePath ? new SqlitePersistence(databasePath) : null,
   seed = true
 } = {}) {
+  if (!agentModelConfigurations || typeof agentModelConfigurations !== 'object' || Array.isArray(agentModelConfigurations)) {
+    throw new Error('agentModelConfigurations must be a server-owned configuration object.');
+  }
+  // Configuration enters MAIAM at process start, never in an agent action or
+  // registration HTTP body. The resolved values are then stored with the agent.
+  const configuredAgentModels = new Map(Object.entries(agentModelConfigurations)
+    .map(([agentId, configuration]) => [agentId, normalizeModelConfiguration(configuration)]));
   const agents = new AgentRegistry({ agents: persistence?.loadAgents() ?? [], keyHashes: persistence?.loadKeyHashes() ?? [], persistence });
   const ledger = new AuditLedger({ events: persistence?.loadLedger() ?? [], persistence });
   const decisions = new Map((persistence?.loadDecisions(MAX_DECISIONS) ?? []).map((record) => [record.decision.decisionId, record]));
@@ -146,11 +154,31 @@ export function createMaiamServer({
     return next;
   }
 
+  function modelConfigurationFor(agentId, parentId) {
+    const parent = parentId ? agents.get(parentId) : null;
+    if (parent) return normalizeModelConfiguration({ model: parent.model, provider: parent.provider });
+    return configuredAgentModels.get(agentId) ?? defaultModelConfiguration();
+  }
+
   function registerAgent({ agentId, displayName, framework = 'custom', tools, budgetUsd, parentId = null, ownerId = OWNER_ID }) {
-    const agent = agents.register({ agentId, allowedTools: tools, displayName, framework, ownerId, parentId, model: llmMode(), provider: 'openai' });
+    const modelConfiguration = modelConfigurationFor(agentId, parentId);
+    const agent = agents.register({
+      agentId,
+      allowedTools: tools,
+      displayName,
+      framework,
+      model: modelConfiguration.model,
+      ownerId,
+      parentId,
+      provider: modelConfiguration.provider
+    });
     budget.setAgentLimit(agent.agentId, Math.round(budgetUsd * 1_000_000));
     const apiKey = agents.issueKey(agent.agentId);
-    audit('agent_registered', { actor: OWNER_ID, agentId: agent.agentId, payload: { budgetUsd, displayName: agent.displayName, parentId, tools: agent.allowedTools } });
+    audit('agent_registered', {
+      actor: OWNER_ID,
+      agentId: agent.agentId,
+      payload: { budgetUsd, displayName: agent.displayName, model: agent.model, parentId, provider: agent.provider, tools: agent.allowedTools }
+    });
     return { agent, apiKey };
   }
 
@@ -326,7 +354,7 @@ export function createMaiamServer({
 
     let output;
     try {
-      output = await generate({ maxOutputTokens, prompt });
+      output = await generate({ maxOutputTokens, model: agent.model, prompt, provider: agent.provider });
     } catch (error) {
       budget.releaseReservation(reservation.id);
       throw error;
@@ -428,7 +456,7 @@ export function createMaiamServer({
       agents: agents.list().map((agent) => {
         const b = budget.snapshot(agent.agentId);
         return {
-          agentId: agent.agentId, parentId: agent.parentId, displayName: agent.displayName, framework: agent.framework, ownerId: agent.ownerId, status: agent.status,
+          agentId: agent.agentId, parentId: agent.parentId, displayName: agent.displayName, framework: agent.framework, model: agent.model, ownerId: agent.ownerId, provider: agent.provider, status: agent.status,
           tools: agent.allowedTools.map((tool) => ({ outcome: outcomeOf(agent.agentId, tool), risk: riskOf(tool), tool })),
           budget: { limitUsd: microsToUsd(b.limitMicros), committedUsd: microsToUsd(b.committedMicros), reservedUsd: microsToUsd(b.reservedMicros) }
         };

@@ -7,11 +7,14 @@ import test from 'node:test';
 import { createMaiamServer } from '../src/server.js';
 
 delete process.env.OPENAI_API_KEY; // tests never make paid calls
+delete process.env.ANTHROPIC_API_KEY;
+delete process.env.ANTHROPIC_MODEL;
+delete process.env.MAIAM_DEFAULT_MODEL_PROVIDER;
 delete process.env.MOLLIE_TEST_API_KEY;
 
-async function withMaiam(run) {
+async function withMaiam(run, serverOptions = {}) {
   let seeded;
-  const server = createMaiamServer({ onSeed: (value) => { seeded = value; }, ownerToken: 'test-owner-token' });
+  const server = createMaiamServer({ ...serverOptions, onSeed: (value) => { seeded = value; }, ownerToken: 'test-owner-token' });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await fetch(`${base}/`)).headers.get('set-cookie'), null, 'loading the page never grants a session');
@@ -93,6 +96,57 @@ test('model calls reserve budget first and block before dispatch when over the c
     const log = await types();
     assert.ok(log.includes('usage_reconciled') && log.includes('budget_blocked'));
     assert.equal((await owner('GET', '/api/state')).body.budget.reservedUsd, 0, 'blocked call leaves no reservation');
+  });
+});
+
+test('model provider and model are server-owned, and the second provider uses the existing budget and audit path', async () => {
+  await withMaiam(async ({ agent, owner }) => {
+    const before = (await owner('GET', '/api/state')).body;
+    const configuredAgent = before.agents.find((candidate) => candidate.agentId === 'agent_support');
+    assert.equal(configuredAgent.provider, 'anthropic');
+    assert.equal(configuredAgent.model, 'configured-anthropic-model');
+
+    const action = {
+      args: { maxOutputTokens: 12, prompt: 'Draft a safe customer reply.' },
+      model: 'request-body-model-must-be-ignored',
+      provider: 'openai',
+      tool: 'llm.generate'
+    };
+    const proposed = await agent('POST', '/api/v1/actions', action);
+    assert.equal(proposed.status, 201);
+    const run = await agent('POST', `/api/v1/actions/${proposed.body.decision.decisionId}/execute`, action);
+    assert.equal(run.status, 200);
+    assert.equal(run.body.result.provider, 'simulated');
+    assert.equal(run.body.result.model, 'simulator-anthropic', 'request-body provider and model are ignored');
+
+    const after = (await owner('GET', '/api/state')).body;
+    const events = after.ledger.events.filter((event) => event.correlationId === proposed.body.decision.decisionId);
+    const reserved = events.find((event) => event.type === 'usage_reserved');
+    const reconciled = events.find((event) => event.type === 'usage_reconciled');
+    assert.ok(reserved && reconciled, 'the second provider follows the same reserve and reconcile ledger path');
+    assert.ok([...events].reverse().indexOf(reserved) < [...events].reverse().indexOf(reconciled), 'budget is reserved before model usage is reconciled');
+    assert.equal(reconciled.payload.model, 'simulator-anthropic');
+    assert.equal(reconciled.payload.provider, 'simulated');
+  }, {
+    agentModelConfigurations: {
+      agent_support: { model: 'configured-anthropic-model', provider: 'anthropic' }
+    }
+  });
+});
+
+test('an owner cannot select a provider or model through the registration request body', async () => {
+  await withMaiam(async ({ owner }) => {
+    const created = await owner('POST', '/api/agents', {
+      agentId: 'agent_body_override',
+      budgetUsd: 0.02,
+      displayName: 'Body override attempt',
+      model: 'request-body-model-must-be-ignored',
+      provider: 'anthropic',
+      tools: ['llm.generate']
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.agent.provider, 'openai');
+    assert.equal(created.body.agent.model, 'gpt-4.1');
   });
 });
 
