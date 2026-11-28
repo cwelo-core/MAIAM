@@ -460,7 +460,9 @@ function renderPlans(state) {
 
   const upgrade = proActive
     ? h('button', { class: 'button ghost block', disabled: true }, 'Current plan')
-    : h('button', { class: 'button accent block', disabled: billing.mollie !== 'test', onclick: upgradeNow }, 'Upgrade with Mollie (test mode)');
+    : h('button', { class: 'button accent block payment-button', disabled: billing.mollie !== 'test', onclick: upgradeNow },
+      h('span', {}, 'Open test checkout'),
+      h('span', { class: 'mollie-wordmark', 'aria-label': 'Mollie' }, 'mollie'));
 
   $('plans').replaceChildren(
     h('article', { class: `plan${proActive ? '' : ' current'}` },
