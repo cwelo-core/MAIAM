@@ -18,6 +18,12 @@ function hashableEvent(event) {
 
 export class AuditLedger {
   #events = [];
+  #persistence;
+
+  constructor({ events = [], persistence = null } = {}) {
+    this.#persistence = persistence;
+    this.#events = events.map((event) => Object.freeze({ ...event, payload: deepFreeze(structuredClone(event.payload)) }));
+  }
 
   append({ actor, agentId = null, correlationId, payload = {}, policyVersion = null, type }) {
     if (!actor || !correlationId || !type) {
@@ -41,6 +47,7 @@ export class AuditLedger {
     };
     event.eventHash = digest(hashableEvent(event));
     const storedEvent = Object.freeze(event);
+    this.#persistence?.appendLedger(storedEvent);
     this.#events.push(storedEvent);
     return storedEvent;
   }
