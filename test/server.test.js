@@ -32,6 +32,11 @@ async function withMaiam(run) {
 }
 
 const email = { tool: 'email.send', args: { to: 'customer@example.com', subject: 'Your refund' } };
+const refundPolicy = [
+  { id: 'refund-over-1000-block', agentIds: ['*'], tools: ['payments.refund'], arguments: [{ field: 'amountEur', operator: '>', value: 1000 }], decision: 'block', reason: 'Over EUR 1,000 is blocked.' },
+  { id: 'refund-over-100-approval', agentIds: ['*'], tools: ['payments.refund'], arguments: [{ field: 'amountEur', operator: '>', value: 100 }], decision: 'approval_required', reason: 'Over EUR 100 needs approval.' },
+  { id: 'refund-up-to-100-allow', agentIds: ['*'], tools: ['payments.refund'], arguments: [{ field: 'amountEur', operator: '>=', value: 0 }, { field: 'amountEur', operator: '<=', value: 100 }], decision: 'allow', reason: 'Up to EUR 100 is pre-authorised.' }
+];
 
 test('identity comes from the key, not the body', async () => {
   await withMaiam(async ({ call, types }) => {
@@ -154,5 +159,42 @@ test('state exposes the server-computed policy outcome for each tool', async () 
     assert.deepEqual(Object.fromEntries(tools.map((t) => [t.tool, t.outcome])), {
       'crm.lookup': 'allow', 'db.drop_table': 'block', 'email.send': 'approval_required', 'llm.generate': 'allow', 'payments.refund': 'block'
     });
+  });
+});
+
+test('only the owner can version argument-aware policy rules, and every update is audited', async () => {
+  await withMaiam(async ({ agent, owner }) => {
+    assert.equal((await agent('PUT', '/api/policy/rules', { rules: refundPolicy })).status, 401, 'an agent cannot edit company policy');
+
+    const updated = await owner('PUT', '/api/policy/rules', { rules: refundPolicy });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.version, 'policy-2');
+
+    for (const [amountEur, expected] of [[60, 'allow'], [250, 'approval_required'], [5000, 'block']]) {
+      const proposed = await agent('POST', '/api/v1/actions', { tool: 'payments.refund', args: { amountEur } });
+      assert.equal(proposed.status, 201);
+      assert.equal(proposed.body.decision.decision, expected, `EUR ${amountEur} follows the central policy`);
+      assert.equal(proposed.body.decision.policyVersion, 'policy-2');
+    }
+
+    const defaultDenied = await agent('POST', '/api/v1/actions', { tool: 'payments.refund', args: { amountEur: -1 } });
+    assert.equal(defaultDenied.body.decision.decision, 'block');
+    assert.equal(defaultDenied.body.decision.ruleId, null, 'an unmatched action defaults to deny');
+
+    const state = (await owner('GET', '/api/state')).body;
+    assert.equal(state.policy.version, 'policy-2');
+    const event = state.ledger.events.find((entry) => entry.type === 'policy_rules_updated');
+    assert.equal(event.policyVersion, 'policy-2');
+    assert.equal(event.payload.version, 'policy-2');
+    assert.deepEqual(event.payload.rules, refundPolicy);
+  });
+});
+
+test('a policy change invalidates a pending approval from the earlier version', async () => {
+  await withMaiam(async ({ agent, owner }) => {
+    const proposed = await agent('POST', '/api/v1/actions', email);
+    assert.equal(proposed.body.decision.policyVersion, 'policy-1');
+    await owner('PUT', '/api/policy/rules', { rules: refundPolicy });
+    assert.equal((await owner('POST', `/api/decisions/${proposed.body.decision.decisionId}/approve`)).status, 409);
   });
 });
