@@ -136,6 +136,26 @@ test('static assets and request limits', async () => {
   });
 });
 
+test('MCP calls pass through the MAIAM action gate', async () => {
+  await withMaiam(async ({ agent, call, types }) => {
+    const listed = await agent('POST', '/mcp', { id: 1, jsonrpc: '2.0', method: 'tools/list' });
+    assert.equal(listed.status, 200);
+    assert.ok(listed.body.result.tools.some((tool) => tool.name === 'crm.lookup'));
+
+    const allowed = await agent('POST', '/mcp', { id: 2, jsonrpc: '2.0', method: 'tools/call', params: { arguments: { customer: 'ACME GmbH' }, name: 'crm.lookup' } });
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.body.result.structuredContent.result.simulated, true);
+
+    const waiting = await agent('POST', '/mcp', { id: 3, jsonrpc: '2.0', method: 'tools/call', params: { arguments: { to: 'customer@example.com' }, name: 'email.send' } });
+    assert.equal(waiting.body.result.structuredContent.decision.decision, 'approval_required');
+
+    const blocked = await agent('POST', '/mcp', { id: 4, jsonrpc: '2.0', method: 'tools/call', params: { arguments: {}, name: 'db.drop_table' } });
+    assert.equal(blocked.body.result.isError, true);
+    assert.ok((await types()).includes('execution_succeeded'));
+    assert.equal((await call('POST', '/mcp', { body: { id: 5, jsonrpc: '2.0', method: 'tools/list' } })).status, 401);
+  });
+});
+
 test('owner can revoke tools: it cascades to sub-agents and kills approved-but-unrun decisions', async () => {
   await withMaiam(async ({ agent, owner }) => {
     const child = await agent('POST', '/api/v1/agents/delegate', { displayName: 'Helper', tools: ['crm.lookup'], budgetUsd: 0.01 });
