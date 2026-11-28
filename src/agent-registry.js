@@ -1,3 +1,5 @@
+import { createHash, randomBytes } from 'node:crypto';
+
 const agentIdPattern = /^agent_[a-z0-9_]+$/;
 
 function normalizeAgent(agent) {
@@ -15,13 +17,35 @@ function normalizeAgent(agent) {
     displayName: agent.displayName.trim(),
     model: agent.model ?? 'unconfigured',
     ownerId: agent.ownerId.trim(),
+    parentId: agent.parentId ?? null,
     provider: agent.provider ?? 'unconfigured',
     status: agent.status ?? 'active'
   });
 }
 
+const hashKey = (key) => createHash('sha256').update(key).digest('hex');
+
 export class AgentRegistry {
   #agents = new Map();
+  #keyHashes = new Map(); // sha256(key) -> agentId; plaintext keys are never stored.
+
+  // Returns the plaintext key exactly once. Identity comes from this credential, never from a request body.
+  issueKey(agentId) {
+    if (!this.get(agentId)) throw new Error('Unknown agent identity.');
+    const key = `mk_${agentId}_${randomBytes(24).toString('base64url')}`;
+    this.#keyHashes.set(hashKey(key), agentId);
+    return key;
+  }
+
+  authenticate(key) {
+    if (typeof key !== 'string' || !key.startsWith('mk_')) return null;
+    const agentId = this.#keyHashes.get(hashKey(key));
+    return agentId ? this.get(agentId) : null;
+  }
+
+  list() {
+    return [...this.#agents.values()];
+  }
 
   register(agent) {
     const registeredAgent = normalizeAgent(agent);
@@ -57,14 +81,22 @@ export class AgentRegistry {
   }
 
   suspend(agentId) {
+    return this.#setStatus(agentId, 'suspended');
+  }
+
+  resume(agentId) {
+    return this.#setStatus(agentId, 'active');
+  }
+
+  #setStatus(agentId, status) {
     const agent = this.get(agentId);
 
     if (!agent) {
       throw new Error('Unknown agent identity.');
     }
 
-    const suspendedAgent = Object.freeze({ ...agent, status: 'suspended' });
-    this.#agents.set(agentId, suspendedAgent);
-    return suspendedAgent;
+    const updatedAgent = Object.freeze({ ...agent, status });
+    this.#agents.set(agentId, updatedAgent);
+    return updatedAgent;
   }
 }

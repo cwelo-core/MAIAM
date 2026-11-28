@@ -1,160 +1,471 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import { AgentRegistry } from './agent-registry.js';
 import { AuditLedger } from './audit-ledger.js';
-import { Decision, approveDecision, evaluateAction, mayExecute } from './policy-engine.js';
+import { generate, llmMode } from './llm.js';
+import { createPayment, fetchPayment, mollieConfigured } from './mollie.js';
+import {
+  Decision, DecisionStateError, actionDigest, approveDecision, consumeDecision, evaluateAction, mayExecute, rejectDecision
+} from './policy-engine.js';
+import { riskOf, toolCatalog } from './tools.js';
+import { BudgetExceededError, createRateCard, createUsageBudget } from './usage-budget.js';
 
-const publicDirectory = join(dirname(fileURLToPath(import.meta.url)), '../public');
-const policyVersion = '2026-11-28.1';
-const demoRules = [
-  {
-    agentIds: ['agent_support'],
-    decision: Decision.APPROVAL_REQUIRED,
-    reason: 'External customer communication requires owner approval.',
-    risks: ['high'],
-    tools: ['send_email']
-  },
-  {
-    agentIds: ['*'],
-    decision: Decision.BLOCK,
-    reason: 'No matching backend policy rule.',
-    risks: ['*'],
-    tools: ['*']
-  }
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const OWNER_ID = 'workspace_owner';
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_DECISIONS = 500;
+const PLANS = { free: { label: 'Free', workspaceUsd: 0.25 }, pro: { label: 'Pro', priceEur: 29, workspaceUsd: 25 } };
+export const policyVersion = '2026-11-28.2';
+
+// Risk-tiered rules, first match wins. Anything unmatched (unknown tool/risk) is blocked by the engine.
+const rules = [
+  { agentIds: ['*'], tools: ['*'], risks: ['critical'], decision: Decision.BLOCK, reason: 'Critical-risk tools are never delegated to agents.' },
+  { agentIds: ['*'], tools: ['*'], risks: ['high'], decision: Decision.APPROVAL_REQUIRED, reason: 'High-risk action needs the accountable owner to approve this exact request.' },
+  { agentIds: ['*'], tools: ['*'], risks: ['low'], decision: Decision.ALLOW, reason: 'Low-risk tool declared for this agent.' }
 ];
 
-const staticFiles = new Map([
-  ['/', { file: 'index.html', type: 'text/html; charset=utf-8' }],
-  ['/styles.css', { file: 'styles.css', type: 'text/css; charset=utf-8' }],
-  ['/app.js', { file: 'app.js', type: 'text/javascript; charset=utf-8' }]
-]);
+const staticFiles = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/assets/maiam-sentinel.png': ['assets/maiam-sentinel.png', 'image/png']
+};
 
-function sendJson(response, statusCode, payload) {
-  response.writeHead(statusCode, { 'content-type': 'application/json; charset=utf-8' });
+class HttpError extends Error {
+  constructor(status, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+function send(response, status, payload, headers = {}) {
+  response.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8', ...headers });
   response.end(JSON.stringify(payload));
 }
 
 async function readJson(request) {
+  if (!request.headers['content-type']?.startsWith('application/json')) {
+    throw new HttpError(415, 'Requests must be application/json.');
+  }
   const chunks = [];
-
+  let size = 0;
   for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'Request body too large.');
     chunks.push(chunk);
   }
-
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
+    return body;
+  } catch {
+    throw new HttpError(400, 'Body must be a JSON object.');
+  }
 }
 
-export function createMaiamServer() {
-  const pendingActions = new Map();
+function parseAction(body) {
+  const { tool, args = {} } = body;
+  if (typeof tool !== 'string' || !/^[a-z][a-z0-9_.]{1,63}$/.test(tool)) throw new HttpError(400, 'tool must be a tool identifier.');
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw new HttpError(400, 'args must be an object.');
+  return { tool, args };
+}
+
+const safeEqual = (a, b) => typeof a === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+function cookie(request, name) {
+  return request.headers.cookie?.split(';').map((part) => part.trim().split('='))
+    .find(([key]) => key === name)?.[1];
+}
+
+export function createMaiamServer({ seed = true, onSeed } = {}) {
   const agents = new AgentRegistry();
-  const auditLedger = new AuditLedger();
-  agents.register({
-    agentId: 'agent_support',
-    allowedTools: ['send_email'],
-    displayName: 'Support Cat',
-    model: 'unconfigured',
-    ownerId: 'workspace_owner',
-    provider: 'unconfigured'
+  const ledger = new AuditLedger();
+  const decisions = new Map(); // decisionId -> { action, decision, execution }
+  const rateCard = createRateCard({
+    inputMicrosPerToken: Number(process.env.MAIAM_RATE_INPUT_MICROS ?? 2),
+    outputMicrosPerToken: Number(process.env.MAIAM_RATE_OUTPUT_MICROS ?? 8),
+    version: process.env.MAIAM_RATE_CARD_VERSION ?? 'demo-2026-11-28 (USD, per token)'
   });
+  const budget = createUsageBudget({ agentLimitsMicros: {}, rateCard, workspaceLimitMicros: PLANS.free.workspaceUsd * 1_000_000 });
+  const billing = { plan: 'free', payments: new Map() }; // paymentId -> { status, granted }
+  // ponytail: single local owner session stands in for real SSO; it is only issued to a page served by this process.
+  const ownerSession = randomBytes(32).toString('base64url');
+
+  const audit = (type, { actor = 'maiam', agentId = null, correlationId = randomUUID(), payload = {} } = {}) =>
+    ledger.append({ actor, agentId, correlationId, payload, policyVersion, type });
+
+  function registerAgent({ agentId, displayName, tools, budgetUsd, parentId = null, ownerId = OWNER_ID }) {
+    const agent = agents.register({ agentId, allowedTools: tools, displayName, ownerId, parentId, model: llmMode(), provider: 'openai' });
+    budget.setAgentLimit(agent.agentId, Math.round(budgetUsd * 1_000_000));
+    const apiKey = agents.issueKey(agent.agentId);
+    audit('agent_registered', { actor: OWNER_ID, agentId: agent.agentId, payload: { budgetUsd, displayName: agent.displayName, parentId, tools: agent.allowedTools } });
+    return { agent, apiKey };
+  }
+
+  const seeded = seed ? registerAgent({
+    agentId: 'agent_support', budgetUsd: 0.05, displayName: 'Support Cat', tools: ['crm.lookup', 'llm.generate', 'email.send', 'payments.refund']
+  }) : null;
+  onSeed?.(seeded);
+
+  function storeDecision(record) {
+    decisions.set(record.decision.decisionId, record);
+    if (decisions.size > MAX_DECISIONS) decisions.delete(decisions.keys().next().value);
+  }
+
+  function requireAgent(request) {
+    const key = request.headers.authorization?.replace(/^Bearer\s+/i, '');
+    const agent = agents.authenticate(key);
+    if (!agent) {
+      audit('auth_failed', { actor: 'unknown', payload: { reason: 'Missing or invalid agent key.' } });
+      throw new HttpError(401, 'Valid agent key required.');
+    }
+    return agent;
+  }
+
+  function requireOwner(request) {
+    if (!safeEqual(cookie(request, 'maiam_session'), ownerSession)) throw new HttpError(401, 'Owner session required.');
+    return OWNER_ID;
+  }
+
+  function findDecision(id) {
+    const record = decisions.get(id);
+    if (!record) throw new HttpError(404, 'Decision not found.');
+    return record;
+  }
+
+  // --- Agent API: identity always comes from the key, risk always from the server catalogue ---
+
+  function proposeAction(agent, body) {
+    const { tool, args } = parseAction(body);
+    const action = { agentId: agent.agentId, args, risk: riskOf(tool), tool };
+    let decision;
+
+    if (agent.status !== 'active') {
+      decision = evaluateAction({ action, policyVersion, rules: [{ agentIds: ['*'], tools: ['*'], risks: ['*'], decision: Decision.BLOCK, reason: 'Agent is suspended by its owner.' }] });
+    } else if (!agent.allowedTools.includes(tool)) {
+      decision = evaluateAction({ action, policyVersion, rules: [{ agentIds: ['*'], tools: ['*'], risks: ['*'], decision: Decision.BLOCK, reason: `Tool ${tool} is not declared for this agent.` }] });
+    } else {
+      decision = evaluateAction({ action, policyVersion, rules });
+    }
+
+    storeDecision({ action, createdAt: new Date().toISOString(), decision, execution: null });
+    audit('policy_evaluated', {
+      agentId: agent.agentId,
+      correlationId: decision.decisionId,
+      payload: { actionDigest: decision.actionDigest, decision: decision.decision, reason: decision.reason, risk: action.risk, tool }
+    });
+    return { decision, executable: mayExecute({ action, decision }) };
+  }
+
+  async function executeAction(agent, decisionId, body) {
+    const record = findDecision(decisionId);
+    if (record.action.agentId !== agent.agentId) throw new HttpError(404, 'Decision not found.');
+    const { tool, args } = parseAction(body);
+    const action = { agentId: agent.agentId, args, risk: riskOf(tool), tool };
+    const correlationId = decisionId;
+
+    const refuse = (reason) => {
+      audit('execution_refused', { agentId: agent.agentId, correlationId, payload: { reason, submittedDigest: actionDigest(action), tool } });
+      throw new HttpError(403, reason);
+    };
+
+    if (agent.status !== 'active') refuse('Agent is suspended by its owner.');
+    if (record.decision.status === 'consumed') refuse('This decision was already used. Each approval runs exactly once.');
+    if (record.decision.actionDigest !== actionDigest(action)) refuse('Action differs from what was evaluated. Changed arguments need a new decision.');
+    if (!mayExecute({ action, decision: record.decision })) refuse(`Decision does not permit execution (${record.decision.decision}, ${record.decision.status}).`);
+
+    record.decision = consumeDecision({ decision: record.decision });
+    audit('execution_started', { agentId: agent.agentId, correlationId, payload: { tool } });
+
+    let result;
+    try {
+      result = tool === 'llm.generate' ? await runModel(agent, args, correlationId) : toolCatalog[tool].run(args);
+    } catch (error) {
+      audit('execution_failed', { agentId: agent.agentId, correlationId, payload: { error: error.message, tool } });
+      throw error instanceof HttpError ? error : new HttpError(502, 'Tool execution failed.');
+    }
+
+    record.execution = { at: new Date().toISOString(), result };
+    audit('execution_succeeded', { agentId: agent.agentId, correlationId, payload: { tool } });
+    return { decisionId, result };
+  }
+
+  async function runModel(agent, args, correlationId) {
+    const prompt = String(args.prompt ?? '');
+    const maxOutputTokens = Number(args.maxOutputTokens ?? 300);
+    if (!prompt || !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) throw new HttpError(400, 'llm.generate needs prompt and a positive maxOutputTokens.');
+
+    let reservation;
+    try {
+      // Conservative bound: never more input tokens than characters, plus framing overhead.
+      reservation = budget.reserveUsage({ agentId: agent.agentId, maximumInputTokens: prompt.length + 64, maximumOutputTokens: maxOutputTokens });
+    } catch (error) {
+      if (!(error instanceof BudgetExceededError)) throw error;
+      audit('budget_blocked', { agentId: agent.agentId, correlationId, payload: { maxOutputTokens, reason: error.message } });
+      throw new HttpError(402, `${error.message} Nothing was sent to the model.`);
+    }
+    audit('usage_reserved', { agentId: agent.agentId, correlationId, payload: { reservedMicros: reservation.maiamReservedEstimate.amountMicros, rateCardVersion: rateCard.version } });
+
+    let output;
+    try {
+      output = await generate({ maxOutputTokens, prompt });
+    } catch (error) {
+      budget.releaseReservation(reservation.id);
+      throw error;
+    }
+
+    const usage = budget.reconcileUsage({ providerUsage: output.usage, reservationId: reservation.id });
+    audit('usage_reconciled', {
+      agentId: agent.agentId,
+      correlationId,
+      payload: { estimateMicros: usage.maiamEstimate.amountMicros, model: output.model, provider: output.provider, providerUsage: output.usage, rateCardVersion: rateCard.version, responseId: output.responseId ?? null }
+    });
+    return { model: output.model, provider: output.provider, text: output.text, usage };
+  }
+
+  // Sub-agents: a parent can only hand down a subset of its own tools and a slice of its own budget.
+  function delegate(parent, body) {
+    const tools = Array.isArray(body.tools) ? body.tools : [];
+    const budgetUsd = Number(body.budgetUsd);
+    const deny = (reason) => {
+      audit('delegation_refused', { agentId: parent.agentId, payload: { budgetUsd, reason, requestedTools: tools } });
+      throw new HttpError(403, reason);
+    };
+    if (parent.status !== 'active') deny('Suspended agents cannot delegate.');
+    const escalation = tools.filter((tool) => !parent.allowedTools.includes(tool));
+    const parentBudget = budget.snapshot(parent.agentId);
+    const budgetMicros = Math.round(budgetUsd * 1_000_000);
+    if (!tools.length) deny('A sub-agent needs at least one tool.');
+    if (escalation.length) deny(`Privilege escalation refused: parent does not hold ${escalation.join(', ')}.`);
+    if (!(budgetMicros > 0 && budgetMicros < parentBudget.availableMicros)) deny("Sub-agent budget must be carved from the parent's remaining budget.");
+
+    budget.setAgentLimit(parent.agentId, parentBudget.limitMicros - budgetMicros);
+    return registerAgent({
+      agentId: `agent_sub_${randomBytes(3).toString('hex')}`,
+      budgetUsd, displayName: String(body.displayName ?? 'Sub-agent').slice(0, 60), ownerId: parent.ownerId, parentId: parent.agentId, tools
+    });
+  }
+
+  const descendantsOf = (agentId) => agents.list().filter((a) => a.parentId === agentId)
+    .flatMap((child) => [child.agentId, ...descendantsOf(child.agentId)]);
+
+  function applyPlan(plan) {
+    billing.plan = plan;
+    budget.setWorkspaceLimit(Math.round(PLANS[plan].workspaceUsd * 1_000_000));
+  }
+
+  async function syncPayment(paymentId, source) {
+    const known = billing.payments.get(paymentId);
+    if (!known) {
+      audit('payment_unknown', { payload: { paymentId: String(paymentId).slice(0, 40), source } });
+      return null;
+    }
+    const payment = await fetchPayment(paymentId); // the provider is the source of truth, never the caller
+    known.status = payment.status;
+    audit('payment_status_verified', { correlationId: paymentId, payload: { mode: payment.mode, source, status: payment.status } });
+    if (payment.status === 'paid' && payment.mode === 'test' && !known.granted) {
+      known.granted = true;
+      applyPlan('pro');
+      audit('entitlement_granted', { correlationId: paymentId, payload: { plan: 'pro', workspaceUsd: PLANS.pro.workspaceUsd } });
+    }
+    return known;
+  }
+
+  function safeMollieState() {
+    try {
+      return mollieConfigured() ? 'test' : 'not_connected';
+    } catch {
+      return 'refused_live_key';
+    }
+  }
+
+  // --- Owner console ---
+
+  function review(owner, decisionId, approve) {
+    const record = findDecision(decisionId);
+    const agent = agents.get(record.action.agentId);
+    if (agent.ownerId !== owner) throw new HttpError(403, 'Only the accountable owner can review this agent.');
+    try {
+      record.decision = approve
+        ? approveDecision({ action: record.action, approverId: owner, decision: record.decision })
+        : rejectDecision({ decision: record.decision, reviewerId: owner });
+    } catch (error) {
+      if (error instanceof DecisionStateError) throw new HttpError(409, error.message);
+      throw error;
+    }
+    audit(approve ? 'approval_granted' : 'approval_rejected', {
+      actor: owner, agentId: agent.agentId, correlationId: decisionId, payload: { actionDigest: record.decision.actionDigest, tool: record.action.tool }
+    });
+    return { decision: record.decision };
+  }
+
+  function state() {
+    const now = Date.now();
+    const microsToUsd = (micros) => micros / 1_000_000;
+    return {
+      agents: agents.list().map((agent) => {
+        const b = budget.snapshot(agent.agentId);
+        return {
+          agentId: agent.agentId, parentId: agent.parentId, displayName: agent.displayName, ownerId: agent.ownerId, status: agent.status,
+          tools: agent.allowedTools.map((tool) => ({ risk: riskOf(tool), tool })),
+          budget: { limitUsd: microsToUsd(b.limitMicros), committedUsd: microsToUsd(b.committedMicros), reservedUsd: microsToUsd(b.reservedMicros) }
+        };
+      }),
+      budget: (() => {
+        const b = budget.snapshot();
+        const reconciled = ledger.events().filter((event) => event.type === 'usage_reconciled');
+        return {
+          committedUsd: microsToUsd(b.committedMicros), limitUsd: microsToUsd(b.limitMicros), reservedUsd: microsToUsd(b.reservedMicros),
+          providerReported: reconciled.reduce((sum, event) => ({
+            inputTokens: sum.inputTokens + event.payload.providerUsage.inputTokens,
+            outputTokens: sum.outputTokens + event.payload.providerUsage.outputTokens
+          }), { inputTokens: 0, outputTokens: 0 }),
+          rateCardVersion: rateCard.version
+        };
+      })(),
+      decisions: [...decisions.values()].reverse().slice(0, 40).map(({ action, createdAt, decision, execution }) => ({
+        ...decision, createdAt,
+        agentId: action.agentId, args: action.args, executed: Boolean(execution), result: execution?.result ?? null, risk: action.risk, tool: action.tool,
+        expired: decision.status === 'pending_approval' && Date.parse(decision.expiresAt) <= now
+      })),
+      ledger: { events: ledger.events().slice(-60).reverse(), length: ledger.events().length, verified: ledger.verify() },
+      billing: { mollie: safeMollieState(), payments: [...billing.payments.entries()].map(([id, p]) => ({ id, ...p })), plan: billing.plan, plans: PLANS },
+      llmMode: llmMode(),
+      policyVersion,
+      tools: Object.entries(toolCatalog).map(([tool, { label, risk }]) => ({ label, risk, tool }))
+    };
+  }
+
+  // --- Routing ---
+
+  const routes = [
+    ['POST', /^\/api\/v1\/actions$/, async (req) => [201, proposeAction(requireAgent(req), await readJson(req))]],
+    ['GET', /^\/api\/v1\/actions\/([\w-]+)$/, async (req, [id]) => {
+      const agent = requireAgent(req);
+      const record = findDecision(id);
+      if (record.action.agentId !== agent.agentId) throw new HttpError(404, 'Decision not found.');
+      return [200, { decision: record.decision, executable: mayExecute(record) }];
+    }],
+    ['POST', /^\/api\/v1\/actions\/([\w-]+)\/execute$/, async (req, [id]) => [200, await executeAction(requireAgent(req), id, await readJson(req))]],
+    ['POST', /^\/api\/v1\/agents\/delegate$/, async (req) => {
+      const { agent, apiKey } = delegate(requireAgent(req), await readJson(req));
+      return [201, { agent, apiKey }];
+    }],
+    ['POST', /^\/api\/billing\/checkout$/, async (req) => {
+      requireOwner(req);
+      if (safeMollieState() !== 'test') throw new HttpError(503, 'Connect a Mollie test key (MOLLIE_TEST_API_KEY=test_...) to enable checkout.');
+      const webhookBase = process.env.MOLLIE_WEBHOOK_BASE_URL;
+      const payment = await createPayment({
+        amountEur: PLANS.pro.priceEur,
+        description: 'MAIAM Pro workspace (test mode)',
+        metadata: { plan: 'pro' },
+        redirectUrl: `http://localhost:${process.env.PORT ?? 3000}/?billing=return`,
+        webhookUrl: webhookBase ? `${webhookBase.replace(/\/$/, '')}/api/billing/webhook` : undefined
+      });
+      billing.payments.set(payment.id, { granted: false, status: payment.status });
+      audit('payment_created', { actor: OWNER_ID, correlationId: payment.id, payload: { amountEur: PLANS.pro.priceEur, mode: payment.mode, plan: 'pro' } });
+      return [201, { checkoutUrl: payment.checkoutUrl }];
+    }],
+    ['POST', /^\/api\/billing\/sync$/, async (req) => {
+      requireOwner(req);
+      for (const [id, payment] of billing.payments) if (!payment.granted) await syncPayment(id, 'return_page');
+      return [200, { plan: billing.plan }];
+    }],
+    ['GET', /^\/api\/state$/, async (req) => { requireOwner(req); return [200, state()]; }],
+    ['GET', /^\/api\/audit\/export$/, async (req) => {
+      requireOwner(req);
+      return [200, { exportedAt: new Date().toISOString(), policyVersion, verified: ledger.verify(), events: ledger.events() }, { 'content-disposition': 'attachment; filename="maiam-ledger.json"' }];
+    }],
+    ['POST', /^\/api\/agents$/, async (req) => {
+      requireOwner(req);
+      const body = await readJson(req);
+      const tools = Array.isArray(body.tools) ? body.tools.filter((tool) => toolCatalog[tool]) : [];
+      const budgetUsd = Number(body.budgetUsd);
+      if (!tools.length) throw new HttpError(400, 'Declare at least one known tool.');
+      if (!(budgetUsd > 0 && budgetUsd <= 100)) throw new HttpError(400, 'budgetUsd must be between 0 and 100.');
+      try {
+        const { agent, apiKey } = registerAgent({ agentId: body.agentId, budgetUsd, displayName: body.displayName, tools });
+        return [201, { agent, apiKey }];
+      } catch (error) {
+        throw new HttpError(400, error.message);
+      }
+    }],
+    ['POST', /^\/api\/agents\/([\w-]+)\/(suspend|resume)$/, async (req, [id, verb]) => {
+      const owner = requireOwner(req);
+      if (!agents.get(id)) throw new HttpError(404, 'Unknown agent.');
+      const agent = verb === 'suspend' ? agents.suspend(id) : agents.resume(id);
+      const cascade = verb === 'suspend' ? descendantsOf(id) : [];
+      cascade.forEach((childId) => agents.suspend(childId)); // killing a parent kills every sub-agent it spawned
+      audit(verb === 'suspend' ? 'agent_suspended' : 'agent_resumed', { actor: owner, agentId: id, payload: { cascade } });
+      return [200, { agent }];
+    }],
+    ['POST', /^\/api\/decisions\/([\w-]+)\/(approve|reject)$/, async (req, [id, verb]) => [200, review(requireOwner(req), id, verb === 'approve')]]
+  ];
 
   return createServer(async (request, response) => {
-    const url = new URL(request.url, `http://${request.headers.host}`);
-    const staticFile = staticFiles.get(url.pathname);
+    try {
+      const { pathname } = new URL(request.url, 'http://localhost');
+      const staticFile = request.method === 'GET' && staticFiles[pathname];
 
-    if (request.method === 'GET' && staticFile) {
-      const content = await readFile(join(publicDirectory, staticFile.file));
-      response.writeHead(200, {
-        'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'",
-        'content-type': staticFile.type
-      });
-      response.end(content);
-      return;
-    }
-
-    if (request.method === 'GET' && url.pathname === '/api/audit') {
-      sendJson(response, 200, {
-        events: auditLedger.events().map((event) => ({
-          details: event.payload,
-          id: event.id,
-          occurredAt: event.occurredAt,
-          type: event.type
-        })),
-        verified: auditLedger.verify()
-      });
-      return;
-    }
-
-    if (request.method === 'POST' && url.pathname === '/api/policy/evaluate') {
-      try {
-        const { action } = await readJson(request);
-        const agent = agents.requireActive(action.agentId, action.tool);
-        const decision = evaluateAction({ action, policyVersion, rules: demoRules });
-        pendingActions.set(decision.decisionId, { action, decision });
-        auditLedger.append({
-          actor: 'maiam_policy',
-          agentId: action.agentId,
-          correlationId: decision.decisionId,
-          payload: {
-            agentId: agent.agentId,
-            decision: decision.decision,
-            decisionId: decision.decisionId,
-            tool: action.tool
-          },
-          policyVersion,
-          type: 'policy_evaluated'
-        });
-        sendJson(response, 201, { decision, executable: mayExecute({ action, decision }) });
-      } catch (error) {
-        sendJson(response, 400, { error: error.message });
+      if (staticFile) {
+        const headers = {
+          'content-security-policy': "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
+          'content-type': staticFile[1],
+          'x-content-type-options': 'nosniff'
+        };
+        if (pathname === '/') headers['set-cookie'] = `maiam_session=${ownerSession}; HttpOnly; SameSite=Strict; Path=/`;
+        response.writeHead(200, headers);
+        response.end(await readFile(join(root, 'public', staticFile[0])));
+        return;
       }
-      return;
-    }
 
-    if (request.method === 'POST' && url.pathname === '/api/policy/approve') {
-      try {
-        const { approverId, decisionId } = await readJson(request);
-        const record = pendingActions.get(decisionId);
+      if (request.method === 'POST' && pathname === '/api/billing/webhook') {
+        let raw = '';
+        for await (const chunk of request) {
+          raw += chunk;
+          if (raw.length > 4096) throw new HttpError(413, 'Request body too large.');
+        }
+        const id = new URLSearchParams(raw).get('id');
+        if (id && safeMollieState() === 'test') await syncPayment(id, 'webhook');
+        send(response, 200, { ok: true }); // the body is only a hint; status comes from fetchPayment
+        return;
+      }
 
-        if (!record) {
-          sendJson(response, 404, { error: 'Pending decision not found.' });
+      for (const [method, pattern, handler] of routes) {
+        const match = request.method === method && pathname.match(pattern);
+        if (match) {
+          const [status, payload, headers] = await handler(request, match.slice(1));
+          send(response, status, payload, headers);
           return;
         }
-
-        const decision = approveDecision({
-          action: record.action,
-          approverId,
-          decision: record.decision
-        });
-        pendingActions.set(decisionId, { ...record, decision });
-        auditLedger.append({
-          actor: approverId,
-          agentId: record.action.agentId,
-          correlationId: decisionId,
-          payload: {
-            approverId,
-            decisionId,
-            executionAllowed: mayExecute({ action: record.action, decision })
-          },
-          policyVersion: decision.policyVersion,
-          type: 'approval_recorded'
-        });
-        sendJson(response, 200, { decision, executable: mayExecute({ action: record.action, decision }) });
-      } catch (error) {
-        sendJson(response, 400, { error: error.message });
       }
-      return;
+      send(response, 404, { error: 'Not found.' });
+    } catch (error) {
+      if (error instanceof HttpError) {
+        send(response, error.status, { error: error.message, ...error.extra });
+      } else {
+        console.error(error);
+        send(response, 500, { error: 'Internal error.' });
+      }
     }
-
-    sendJson(response, 404, { error: 'Not found.' });
   });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 3000);
-  createMaiamServer().listen(port, () => {
-    console.log(`MAIAM is running at http://localhost:${port}`);
+  const server = createMaiamServer({
+    onSeed: async ({ agent, apiKey }) => {
+      // Dev convenience: the demo agent script reads its key from here. Gitignored.
+      await mkdir(join(root, '.maiam'), { recursive: true });
+      await writeFile(join(root, '.maiam', 'dev-agent.json'), JSON.stringify({ agentId: agent.agentId, apiKey }, null, 2));
+    }
+  });
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`MAIAM control plane → http://localhost:${port}  (LLM: ${llmMode()})`);
   });
 }

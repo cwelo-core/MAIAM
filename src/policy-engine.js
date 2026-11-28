@@ -1,4 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+
+import { digest } from './canonical.js';
 
 export const Decision = Object.freeze({
   ALLOW: 'allow',
@@ -6,35 +8,8 @@ export const Decision = Object.freeze({
   APPROVAL_REQUIRED: 'approval_required'
 });
 
-function canonicalize(value) {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return JSON.stringify(value);
-  }
-
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      throw new TypeError('Action data must not contain non-finite numbers.');
-    }
-
-    return JSON.stringify(value);
-  }
-
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalize).join(',')}]`;
-  }
-
-  if (typeof value === 'object' && value) {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`)
-      .join(',')}}`;
-  }
-
-  throw new TypeError('Action data must be JSON-compatible.');
-}
-
 export function actionDigest(action) {
-  return createHash('sha256').update(canonicalize(action)).digest('hex');
+  return digest(action);
 }
 
 function matches(value, permittedValues) {
@@ -66,14 +41,32 @@ export function evaluateAction({ action, rules, policyVersion, now = new Date(),
   });
 }
 
-export function approveDecision({ decision, approverId, action, now = new Date() }) {
-  if (decision.decision !== Decision.APPROVAL_REQUIRED) {
-    throw new Error('Only approval-required decisions can be approved.');
-  }
+export class DecisionStateError extends Error {}
 
-  if (new Date(decision.expiresAt) <= now) {
-    throw new Error('Decision has expired.');
+function assertPendingApproval(decision, now) {
+  if (decision.decision !== Decision.APPROVAL_REQUIRED) {
+    throw new DecisionStateError('Only approval-required decisions can be reviewed.');
   }
+  if (decision.status !== 'pending_approval') {
+    throw new DecisionStateError(`Decision is already ${decision.status}.`);
+  }
+  if (new Date(decision.expiresAt) <= now) {
+    throw new DecisionStateError('Decision has expired.');
+  }
+}
+
+export function rejectDecision({ decision, reviewerId, now = new Date() }) {
+  assertPendingApproval(decision, now);
+  return Object.freeze({ ...decision, reviewedAt: now.toISOString(), approverId: reviewerId, status: 'rejected' });
+}
+
+// Execution is single use: the caller swaps the stored decision for this one before running the tool.
+export function consumeDecision({ decision, now = new Date() }) {
+  return Object.freeze({ ...decision, consumedAt: now.toISOString(), status: 'consumed' });
+}
+
+export function approveDecision({ decision, approverId, action, now = new Date() }) {
+  assertPendingApproval(decision, now);
 
   if (decision.actionDigest !== actionDigest(action)) {
     throw new Error('Approval action does not match the policy decision.');
@@ -96,6 +89,6 @@ export function mayExecute({ decision, action, now = new Date() }) {
     return false;
   }
 
-  return decision.decision === Decision.ALLOW
+  return (decision.decision === Decision.ALLOW && decision.status === 'final')
     || (decision.decision === Decision.APPROVAL_REQUIRED && decision.status === 'approved');
 }

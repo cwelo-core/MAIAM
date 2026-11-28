@@ -61,6 +61,7 @@ export function createUsageBudget({ agentLimitsMicros, rateCard, workspaceLimitM
   const committedByAgent = new Map();
   const reservedByAgent = new Map();
   let workspaceCommittedMicros = 0;
+  let workspaceLimit = workspaceLimitMicros;
   let workspaceReservedMicros = 0;
 
   function agentTotal(map, agentId) {
@@ -83,7 +84,7 @@ export function createUsageBudget({ agentLimitsMicros, rateCard, workspaceLimitM
     });
     const agentLimitMicros = agentLimits.get(agentId);
 
-    if (workspaceCommittedMicros + workspaceReservedMicros + estimatedMicros > workspaceLimitMicros) {
+    if (workspaceCommittedMicros + workspaceReservedMicros + estimatedMicros > workspaceLimit) {
       throw new BudgetExceededError('Workspace');
     }
 
@@ -163,12 +164,32 @@ export function createUsageBudget({ agentLimitsMicros, rateCard, workspaceLimitM
     }
 
     return Object.freeze({
-      availableMicros: workspaceLimitMicros - workspaceCommittedMicros - workspaceReservedMicros,
+      availableMicros: workspaceLimit - workspaceCommittedMicros - workspaceReservedMicros,
       committedMicros: workspaceCommittedMicros,
-      limitMicros: workspaceLimitMicros,
+      limitMicros: workspaceLimit,
       reservedMicros: workspaceReservedMicros
     });
   }
 
-  return Object.freeze({ reconcileUsage, reserveUsage, snapshot });
+  function setWorkspaceLimit(limitMicros) {
+    assertPositiveInteger(limitMicros, 'workspaceLimitMicros');
+    workspaceLimit = limitMicros;
+  }
+
+  function setAgentLimit(agentId, limitMicros) {
+    assertIdentifier(agentId, 'agentId');
+    assertPositiveInteger(limitMicros, `agent limit for ${agentId}`);
+    agentLimits.set(agentId, limitMicros);
+  }
+
+  // Releases a reservation when dispatch fails, so a provider error never burns budget.
+  function releaseReservation(reservationId) {
+    const reservation = reservations.get(reservationId);
+    if (!reservation) return;
+    reservations.delete(reservationId);
+    workspaceReservedMicros -= reservation.maiamReservedEstimate.amountMicros;
+    reservedByAgent.set(reservation.agentId, agentTotal(reservedByAgent, reservation.agentId) - reservation.maiamReservedEstimate.amountMicros);
+  }
+
+  return Object.freeze({ reconcileUsage, releaseReservation, reserveUsage, setAgentLimit, setWorkspaceLimit, snapshot, rateCard });
 }

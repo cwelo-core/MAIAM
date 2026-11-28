@@ -1,2 +1,57 @@
 # MAIAM
-IAM for AI 
+
+**Identity & access for AI agents.** MAIAM is the bouncer between your agents and your real systems: every agent gets an identity, every action gets a decision, and every cent and every step gets a receipt.
+
+```
+ AI agent (holds only a MAIAM key)
+      │  "send this email"
+      ▼
+ MAIAM ─ 1 who are you?      key → agent identity (never trusts the request body)
+       ─ 2 allowed?          server-owned risk: low = allow · high = owner approves · critical = block
+       ─ 3 affordable?       reserve worst-case cost BEFORE the model call, settle to real usage after
+       ─ 4 write it down     hash-linked, verifiable, exportable ledger
+      ▼
+ Tool (CRM · OpenAI · email)      blocked actions never run, and are still logged
+```
+
+## Run it (Node 22+, no dependencies)
+
+```bash
+npm start                 # dashboard at http://localhost:3000 (PORT=4317 npm start to change)
+npm run agent             # in a second terminal: the demo agent, press Enter per step
+npm test                  # 17 tests that prove the security claims
+```
+
+If you changed the port, run the agent with `MAIAM_URL=http://localhost:4317 npm run agent`.
+
+Optional `.env` (see `.env.example`, values never committed):
+
+| Variable | Effect |
+|---|---|
+| `OPENAI_API_KEY` | Real OpenAI Responses API calls. Without it, a simulator runs and the UI labels it as one. |
+| `MOLLIE_TEST_API_KEY` | `test_…` only (live keys are refused). Enables the Pro upgrade checkout. |
+| `MOLLIE_WEBHOOK_BASE_URL` | A public tunnel URL so Mollie can reach the webhook. |
+
+## Demo / video script
+
+| Step | Agent terminal | Dashboard |
+|---|---|---|
+| 1 | `crm.lookup` → **ALLOW** | Decision feed, ledger entry |
+| 2 | `llm.generate` → **ALLOW** | Spend: held before dispatch, then provider tokens vs MAIAM estimate |
+| 3 | `email.send` → **NEEDS APPROVAL**, agent waits | Card in "Waiting for you". Click **Approve exact request** |
+| 3b | Swaps the recipient → **403** | `execution refused` in the ledger |
+| 3c / 3d | Runs once ✓, replay → **403** | Outcome "Executed" |
+| 4 | `payments.refund` → **BLOCK** (critical) | Red badge |
+| 5 | `db.drop_table` → **BLOCK** (not declared) | Red badge |
+| 6 | 900k-token call → **402**, nothing sent to the model | `budget blocked` |
+| 7 | Sub-agent tries to grab `db.drop_table` → refused; "Lookup Kitten" spawned | New dashed sub-agent row |
+| 8 | Sub-agent keeps working… | Click **Kill switch** on Support Cat → sub-agent **BLOCKED** |
+| End | | Ledger "verified" → **Export JSON** |
+
+## What is real vs simulated
+
+- **Real:** identity keys (stored hashed), the policy engine, approval binding (SHA-256 action digest, single use, 5-minute expiry), budget reservation and reconciliation, sub-agent delegation with no privilege escalation, the cascading kill switch, the hash-linked ledger, the OpenAI Responses adapter, and Mollie test-mode verification.
+- **Simulated and labelled:** the email/CRM/refund tool adapters, and the model when no OpenAI key is set.
+- **Not built yet:** persistence (state is in memory), the Claude adapter, real SSO (a local owner session stands in). See [PLAN.md](PLAN.md).
+
+Docs: [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md) · [COMPETITION_RULES.md](COMPETITION_RULES.md) · [AGENTS.md](AGENTS.md) · [COMPETITOR_RESEARCH.md](COMPETITOR_RESEARCH.md)
