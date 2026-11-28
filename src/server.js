@@ -114,8 +114,18 @@ export function createMaiamServer({
   if (!Number.isSafeInteger(policyRevision) || policyRevision < 1) throw new Error('Persisted policy revision is invalid.');
   const currentPolicyVersion = () => `policy-${policyRevision}`;
 
-  const audit = (type, { actor = 'maiam', agentId = null, correlationId = randomUUID(), payload = {} } = {}) =>
-    ledger.append({ actor, agentId, correlationId, payload, policyVersion: currentPolicyVersion(), type });
+  const audit = (type, { actor = 'maiam', agentId = null, correlationId = randomUUID(), payload = {} } = {}) => {
+    // Framework is owner-set metadata. Resolve it from the registered identity, never from an action request.
+    const framework = agentId ? agents.get(agentId)?.framework ?? null : null;
+    return ledger.append({
+      actor,
+      agentId,
+      correlationId,
+      payload: agentId ? { ...payload, framework } : payload,
+      policyVersion: currentPolicyVersion(),
+      type
+    });
+  };
 
   function policy() {
     return { rules: policyRules, version: currentPolicyVersion() };
@@ -136,8 +146,8 @@ export function createMaiamServer({
     return next;
   }
 
-  function registerAgent({ agentId, displayName, tools, budgetUsd, parentId = null, ownerId = OWNER_ID }) {
-    const agent = agents.register({ agentId, allowedTools: tools, displayName, ownerId, parentId, model: llmMode(), provider: 'openai' });
+  function registerAgent({ agentId, displayName, framework = 'custom', tools, budgetUsd, parentId = null, ownerId = OWNER_ID }) {
+    const agent = agents.register({ agentId, allowedTools: tools, displayName, framework, ownerId, parentId, model: llmMode(), provider: 'openai' });
     budget.setAgentLimit(agent.agentId, Math.round(budgetUsd * 1_000_000));
     const apiKey = agents.issueKey(agent.agentId);
     audit('agent_registered', { actor: OWNER_ID, agentId: agent.agentId, payload: { budgetUsd, displayName: agent.displayName, parentId, tools: agent.allowedTools } });
@@ -350,7 +360,7 @@ export function createMaiamServer({
     budget.setAgentLimit(parent.agentId, parentBudget.limitMicros - budgetMicros);
     return registerAgent({
       agentId: `agent_sub_${randomBytes(3).toString('hex')}`,
-      budgetUsd, displayName: String(body.displayName ?? 'Sub-agent').slice(0, 60), ownerId: parent.ownerId, parentId: parent.agentId, tools
+      budgetUsd, displayName: String(body.displayName ?? 'Sub-agent').slice(0, 60), framework: parent.framework, ownerId: parent.ownerId, parentId: parent.agentId, tools
     });
   }
 
@@ -418,7 +428,7 @@ export function createMaiamServer({
       agents: agents.list().map((agent) => {
         const b = budget.snapshot(agent.agentId);
         return {
-          agentId: agent.agentId, parentId: agent.parentId, displayName: agent.displayName, ownerId: agent.ownerId, status: agent.status,
+          agentId: agent.agentId, parentId: agent.parentId, displayName: agent.displayName, framework: agent.framework, ownerId: agent.ownerId, status: agent.status,
           tools: agent.allowedTools.map((tool) => ({ outcome: outcomeOf(agent.agentId, tool), risk: riskOf(tool), tool })),
           budget: { limitUsd: microsToUsd(b.limitMicros), committedUsd: microsToUsd(b.committedMicros), reservedUsd: microsToUsd(b.reservedMicros) }
         };
@@ -510,7 +520,7 @@ export function createMaiamServer({
       if (!tools.length) throw new HttpError(400, 'Declare at least one known tool.');
       if (!(budgetUsd > 0 && budgetUsd <= 100)) throw new HttpError(400, 'budgetUsd must be between 0 and 100.');
       try {
-        const { agent, apiKey } = registerAgent({ agentId: body.agentId, budgetUsd, displayName: body.displayName, tools });
+        const { agent, apiKey } = registerAgent({ agentId: body.agentId, budgetUsd, displayName: body.displayName, framework: body.framework, tools });
         return [201, { agent, apiKey }];
       } catch (error) {
         throw new HttpError(400, error.message);

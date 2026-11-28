@@ -156,6 +156,29 @@ test('MCP calls pass through the MAIAM action gate', async () => {
   });
 });
 
+test('framework metadata is owner-set, inherited by sub-agents, and written to the shared ledger', async () => {
+  await withMaiam(async ({ call, owner }) => {
+    const created = await owner('POST', '/api/agents', {
+      agentId: 'agent_openai_demo', budgetUsd: 0.02, displayName: 'OpenAI refund demo', framework: 'openai-agents-sdk', tools: ['payments.refund']
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.agent.framework, 'openai-agents-sdk');
+
+    const action = { tool: 'payments.refund', args: { amountEur: 60 } };
+    assert.equal((await call('POST', '/api/v1/actions', { body: action, key: created.body.apiKey })).body.decision.decision, 'allow');
+    const child = await call('POST', '/api/v1/agents/delegate', {
+      body: { budgetUsd: 0.005, displayName: 'Child', framework: 'plain-python', tools: ['payments.refund'] }, key: created.body.apiKey
+    });
+    assert.equal(child.status, 201);
+    assert.equal(child.body.agent.framework, 'openai-agents-sdk', 'agents cannot self-assign framework metadata when delegating');
+
+    const state = (await owner('GET', '/api/state')).body;
+    assert.equal(state.agents.find((agent) => agent.agentId === 'agent_openai_demo').framework, 'openai-agents-sdk');
+    const event = state.ledger.events.find((entry) => entry.type === 'policy_evaluated' && entry.agentId === 'agent_openai_demo');
+    assert.equal(event.payload.framework, 'openai-agents-sdk');
+  });
+});
+
 test('owner can revoke tools: it cascades to sub-agents and kills approved-but-unrun decisions', async () => {
   await withMaiam(async ({ agent, owner }) => {
     const child = await agent('POST', '/api/v1/agents/delegate', { displayName: 'Helper', tools: ['crm.lookup'], budgetUsd: 0.01 });
