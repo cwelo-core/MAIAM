@@ -1,23 +1,23 @@
 # MAIAM Execution Plan
 
-## Status: `feat/mvp` (2026-11-28)
+## Current status (2026-11-28)
 
-`feat/mvp` sits on top of all three earlier branches, so **one PR `feat/mvp → main` merges everything**. Delete `docs/launch-pack`, `feat/policy-core` and `feat/dashboard-shell` after it merges.
+MAIAM is **demo-ready locally**. The product proves one company rule can govern agent actions across framework wrappers, with server-side identity, policy, approvals, budgets, and one audit ledger.
 
 | Phase | State |
 |---|---|
-| P0 integrate | README, `.gitignore`, `.env.example` done. CI not added yet |
-| P1 control plane | **Done.** D1–D8, D10, D11 fixed; 17 baseline tests |
-| P2 persistence | **Done.** Built-in `node:sqlite`; agents (hashed keys only), decisions, ledger, and budget state survive restart; 18 tests |
-| P3 OpenAI + budget | **Done.** Responses API adapter, reserve-before-dispatch, labelled simulator without a key |
-| P4 Mollie | **Done (test mode).** Server-side status fetch; live keys refused. Real run needs `MOLLIE_TEST_API_KEY` |
-| P5 dashboard | **Done.** Real data only, gate, kill switch, ledger export |
-| P6 demo | **Done.** `npm run agent` walks the full story (see README) |
-| New | Sub-agent delegation (no privilege escalation) and a cascading kill switch |
+| P0 documentation and CI | **Done.** README, environment guide, CI on Node 22, pitch deck, and demo materials |
+| P1 control plane | **Done.** Server-owned identity, tool contracts, policy decisions, exact-action approvals, execution gate, and denials with evidence |
+| P2 persistence | **Done.** Built-in `node:sqlite` preserves hashed agent identity, policy versions, decisions, ledger, and budget state after restart |
+| P3 AI usage and budgets | **Done.** OpenAI Responses adapter plus a second-provider adapter, reserve-before-dispatch, and separate provider usage / MAIAM estimate fields |
+| P4 Mollie | **Implemented for test mode.** Live keys are refused; a real test checkout needs `MOLLIE_TEST_API_KEY` and an authorised webhook setup |
+| P5 authority surface | **Done.** Dark access map, agent registration, policy visibility, approvals, spend, audit log, tool revocation, and cascading kill switch |
+| P6 framework proof | **Done.** OpenAI function-tool and Python/custom wrappers use the same governed action gateway and fail closed |
+| P7 MCP gateway | **Done.** MCP calls pass through the same server-side decision gate |
 
-Next, in order: second-provider adapter (same budget/ledger path) → CI → MCP gateway mode → SSO.
+Next: credential custody for real business connectors, owner policy editing, SSO and workspace tenancy, then deployment resilience. These are production-hardening tasks, not claims made by the current demo.
 
-The audit below is kept as the record of what was fixed.
+The audit below is a **historical record** of the earlier codebase. It documents the defects that led to this plan; it is not the current product status.
 
 Audited 2026-11-28 against `feat/dashboard-shell` (tip of the stack). Every defect below was reproduced against the running server, not inferred. Requirements live in [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md), the demo contract in [COMPETITION_RULES.md](COMPETITION_RULES.md), engineering rules in [AGENTS.md](AGENTS.md). This plan does not restate them; it says what is done, what is broken, and who builds what next.
 

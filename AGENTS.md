@@ -70,7 +70,7 @@ Rules for changes:
 - Never move a decision into the browser. Never take identity, risk, or approver from a request body.
 - No new dependencies without a reason a few lines of Node can't cover.
 
-Next tasks, in order: second-provider adapter in `src/llm.js` → CI running `node --test` → MCP gateway mode (proxy MCP tool calls through `POST /api/v1/actions`) → real SSO replacing the token link.
+Current priorities: credential custody for real business connectors → owner policy editing → SSO and workspace tenancy → resilient production deployment. The OpenAI and second-provider adapters, Node 22 CI, and MCP gateway are already implemented; retain their existing server-side budget, audit, and fail-closed behaviour.
 
 ## Parallel work lanes (avoid collisions)
 

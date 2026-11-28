@@ -1,6 +1,33 @@
-# MAIAM
+# MAIAM · IAM for AI
 
-**Identity & access for AI agents.** MAIAM is the bouncer between your agents and your real systems: every agent gets an identity, every action gets a decision, and every cent and every step gets a receipt.
+<p align="center">
+  <img src="public/assets/maiam-sentinel.png" width="180" alt="MAIAM black cat sentinel mascot" />
+</p>
+
+<p align="center"><strong>Control what AI agents can do.</strong></p>
+
+MAIAM is a runtime authority layer for AI agents. An agent identifies itself with a MAIAM key, asks to perform an action, and MAIAM decides on the server whether that action may run, needs owner approval, or must stop.
+
+<p align="center">
+  <a href="docs/MAIAM-IAM-for-AI-Pitch-Deck.pptx">Pitch deck</a> ·
+  <a href="DEMO_SCRIPT.md">Demo script</a> ·
+  <a href="ARCHITECTURE.md">Architecture</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
+
+## The product in one minute
+
+1. **Identity** — each agent receives a MAIAM key. MAIAM stores a hash, not the plaintext key.
+2. **Authority** — the server evaluates tool access and versioned policy. The browser and request body cannot grant access.
+3. **Human control** — sensitive actions wait for the owner. An approval is bound to the exact action, expires after five minutes, and works once.
+4. **Spend control** — MAIAM reserves a worst-case model cost before dispatch, then keeps provider-reported usage separate from MAIAM estimates.
+5. **Evidence** — every material step is added to a hash-linked audit ledger.
+
+## Demo status
+
+**Ready to demonstrate locally.** The core enforcement path, agent keys, exact-action approvals, policy-as-data, budget controls, audit ledger, persistence, MCP gateway, OpenAI adapter, and second-provider adapter are implemented. The CRM, email, and refund adapters are deliberately simulated and labelled in the product.
+
+For the simple product story and slide-by-slide speaking notes, see [the presentation guide](docs/PRESENTATION.md).
 
 ```
  AI agent (holds only a MAIAM key)
