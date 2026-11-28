@@ -9,40 +9,65 @@
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <img src="/assets/maiam-sentinel.png" alt="" width="40" height="40">
-        <div>
-          <strong>MAIAM</strong>
-          <span>Identity &amp; access for AI agents</span>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <img src="/assets/maiam-sentinel.png" alt="" width="40" height="40">
+          <div>
+            <strong>MAIAM</strong>
+            <span>Access for AI agents</span>
+          </div>
         </div>
-      </div>
-      <div class="pills" id="pills"></div>
-    </header>
+        <nav aria-label="Pages">
+          <a href="#overview" data-nav="overview"><span class="nav-num">01</span>Overview</a>
+          <a href="#approvals" data-nav="approvals"><span class="nav-num">02</span>Approvals <b class="nav-badge" id="nav-pending" hidden></b></a>
+          <a href="#agents" data-nav="agents"><span class="nav-num">03</span>Agents</a>
+          <a href="#spend" data-nav="spend"><span class="nav-num">04</span>Spend</a>
+          <a href="#evidence" data-nav="evidence"><span class="nav-num">05</span>Evidence</a>
+        </nav>
+        <div class="sidebar-foot" id="pills"></div>
+      </aside>
 
-    <main>
-      <section class="stats" id="stats" aria-label="Workspace summary"></section>
+      <main>
+        <!-- 01 Overview -->
+        <section class="page" data-page="overview">
+          <header class="page-head">
+            <p class="eyebrow">Overview</p>
+            <h1>Every agent action, decided before it happens.</h1>
+            <p class="lede">Agents ask. MAIAM checks who they are, what they may touch, whether a human must approve, and what it costs, then writes it all down.</p>
+          </header>
 
-      <div class="grid">
-        <div class="column">
-          <section class="card" aria-labelledby="gate-title">
-            <div class="card-head">
-              <div>
-                <p class="eyebrow">The gate</p>
-                <h2 id="gate-title">Waiting for you</h2>
-              </div>
-              <span class="hint">Approving binds to these exact arguments, once.</span>
-            </div>
-            <div id="gate" class="gate"></div>
+          <section class="stats" id="stats" aria-label="Workspace summary"></section>
+
+          <section class="card">
+            <div class="card-head"><div><p class="eyebrow">How it decides</p><h2>Four checks, every time</h2></div></div>
+            <ol class="flow">
+              <li><b>1</b><strong>Identity</strong><span>The agent's key says who it is. The request body never does.</span></li>
+              <li><b>2</b><strong>Policy</strong><span>Risk comes from MAIAM's catalogue: low runs, high waits for you, critical never runs.</span></li>
+              <li><b>3</b><strong>Budget</strong><span>Worst-case cost is held before the model is called, then settled to real usage.</span></li>
+              <li><b>4</b><strong>Evidence</strong><span>Each step joins a hash-linked ledger you can verify and export.</span></li>
+            </ol>
           </section>
 
-          <section class="card" aria-labelledby="feed-title">
+          <section class="card">
             <div class="card-head">
-              <div>
-                <p class="eyebrow">Live</p>
-                <h2 id="feed-title">Every decision</h2>
-              </div>
+              <div><p class="eyebrow">Live demo</p><h2>What MAIAM has proven so far</h2></div>
+              <span class="hint">Run <code>npm run agent</code>. Steps tick off as they happen.</span>
             </div>
+            <ol class="journey" id="journey"></ol>
+          </section>
+        </section>
+
+        <!-- 02 Approvals -->
+        <section class="page" data-page="approvals" hidden>
+          <header class="page-head">
+            <p class="eyebrow">Approvals</p>
+            <h1>Waiting for you</h1>
+            <p class="lede">High-risk actions stop here. Approving covers these exact arguments, once, for five minutes.</p>
+          </header>
+          <section class="card"><div id="gate" class="gate"></div></section>
+          <section class="card">
+            <div class="card-head"><div><p class="eyebrow">Live</p><h2>Every decision</h2></div></div>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Time</th><th>Agent</th><th>Tool</th><th>Risk</th><th>Decision</th><th>Outcome</th></tr></thead>
@@ -50,43 +75,48 @@
               </table>
             </div>
           </section>
-        </div>
+        </section>
 
-        <div class="column">
-          <section class="card" aria-labelledby="agents-title">
-            <div class="card-head">
-              <div>
-                <p class="eyebrow">Identities</p>
-                <h2 id="agents-title">Agents &amp; sub-agents</h2>
-              </div>
-            </div>
-            <ul id="agents" class="agents"></ul>
-          </section>
+        <!-- 03 Agents -->
+        <section class="page" data-page="agents" hidden>
+          <header class="page-head">
+            <p class="eyebrow">Agents</p>
+            <h1>Who can act</h1>
+            <p class="lede">Each agent has one accountable owner, declared tools and its own budget. Sub-agents only inherit what their parent holds. The kill switch cuts off the whole family.</p>
+          </header>
+          <section class="card"><ul id="agents" class="agents"></ul></section>
+        </section>
 
-          <section class="card" aria-labelledby="spend-title">
-            <div class="card-head">
-              <div>
-                <p class="eyebrow">Cost control</p>
-                <h2 id="spend-title">Spend</h2>
-              </div>
-              <span class="tag" id="plan-tag"></span>
-            </div>
+        <!-- 04 Spend -->
+        <section class="page" data-page="spend" hidden>
+          <header class="page-head">
+            <p class="eyebrow">Spend</p>
+            <h1>What it costs</h1>
+            <p class="lede">What OpenAI reports and what MAIAM estimates are shown side by side and never mixed.</p>
+          </header>
+          <section class="card">
+            <div class="card-head"><div><p class="eyebrow">Workspace</p><h2>Budget</h2></div><span class="tag" id="plan-tag"></span></div>
             <div id="spend"></div>
           </section>
+        </section>
 
-          <section class="card" aria-labelledby="ledger-title">
+        <!-- 05 Evidence -->
+        <section class="page" data-page="evidence" hidden>
+          <header class="page-head">
+            <p class="eyebrow">Evidence</p>
+            <h1>The receipt for everything</h1>
+            <p class="lede">Each event carries the hash of the one before it. Change any past event and verification fails.</p>
+          </header>
+          <section class="card">
             <div class="card-head">
-              <div>
-                <p class="eyebrow">Evidence</p>
-                <h2 id="ledger-title">Hash-linked ledger</h2>
-              </div>
+              <div><p class="eyebrow">Ledger</p><h2 id="ledger-title">Hash-linked ledger</h2></div>
               <a class="button ghost" href="/api/audit/export" download="maiam-ledger.json">Export JSON</a>
             </div>
             <ol id="ledger" class="ledger"></ol>
           </section>
-        </div>
-      </div>
-    </main>
+        </section>
+      </main>
+    </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/app.js"></script>

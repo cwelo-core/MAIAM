@@ -58,6 +58,40 @@ function renderPills(state) {
   );
 }
 
+// Demo checklist: each item is proven by real ledger events or decisions, never by the UI.
+const journey = [
+  ['Agent registered with an accountable owner', (types) => types.has('agent_registered')],
+  ['Low-risk read allowed and run', (types, ds) => ds.some((d) => d.tool === 'crm.lookup' && d.executed)],
+  ['Model cost held first, then settled', (types) => types.has('usage_reconciled')],
+  ['Risky email waited for the owner', (types) => types.has('approval_granted') || types.has('approval_rejected')],
+  ['Swapped recipient refused', (types, ds, all) => all.some((e) => e.type === 'execution_refused' && /differs/.test(e.payload.reason))],
+  ['Replayed approval refused', (types, ds, all) => all.some((e) => e.type === 'execution_refused' && /already used/.test(e.payload.reason))],
+  ['Critical refund blocked', (types, ds) => ds.some((d) => d.tool === 'payments.refund' && d.decision === 'block')],
+  ['Undeclared tool blocked', (types, ds) => ds.some((d) => /not declared/.test(d.reason))],
+  ['Runaway model cost stopped', (types) => types.has('budget_blocked')],
+  ['Sub-agent privilege grab refused', (types) => types.has('delegation_refused')],
+  ['Kill switch cut off the family', (types, ds, all) => all.some((e) => e.type === 'agent_suspended' && e.payload.cascade?.length)],
+  ['Ledger verified end to end', (types, ds, all, state) => state.ledger.verified && all.length > 1]
+];
+
+function renderJourney(state) {
+  const all = state.ledger.events;
+  const types = new Set(all.map((e) => e.type));
+  $('journey').replaceChildren(...journey.map(([label, proven], index) => {
+    const done = proven(types, state.decisions, all, state);
+    return h('li', { class: done ? 'done' : '' }, h('i', {}, done ? '✓' : String(index + 1)), label);
+  }));
+}
+
+let lastPending = 0;
+function renderNav(state) {
+  const pending = state.decisions.filter((d) => d.status === 'pending_approval' && !d.expired).length;
+  $('nav-pending').hidden = pending === 0;
+  $('nav-pending').textContent = String(pending);
+  if (pending > lastPending && currentPage() !== 'approvals') toast('A high-risk action is waiting for you in Approvals.');
+  lastPending = pending;
+}
+
 function renderStats(state) {
   const pending = state.decisions.filter((d) => d.status === 'pending_approval' && !d.expired).length;
   const blocked = state.decisions.filter((d) => d.decision === 'block').length;
@@ -213,6 +247,8 @@ async function refresh() {
   try {
     const state = await api('GET', '/api/state');
     renderPills(state);
+    renderNav(state);
+    renderJourney(state);
     renderStats(state);
     renderGate(state);
     renderFeed(state);
@@ -231,6 +267,21 @@ if (new URLSearchParams(location.search).get('billing') === 'return') {
     .catch((error) => toast(error.message))
     .finally(refresh);
 }
+
+// Pages: plain hash routing, no framework.
+const pages = ['overview', 'approvals', 'agents', 'spend', 'evidence'];
+function currentPage() {
+  const page = location.hash.slice(1);
+  return pages.includes(page) ? page : 'overview';
+}
+function showPage() {
+  const page = currentPage();
+  document.querySelectorAll('[data-page]').forEach((node) => { node.hidden = node.dataset.page !== page; });
+  document.querySelectorAll('[data-nav]').forEach((node) => node.classList.toggle('active', node.dataset.nav === page));
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', showPage);
+showPage();
 
 refresh();
 setInterval(refresh, 1000);

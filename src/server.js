@@ -334,7 +334,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
         agentId: action.agentId, args: action.args, executed: Boolean(execution), result: execution?.result ?? null, risk: action.risk, tool: action.tool,
         expired: decision.status === 'pending_approval' && Date.parse(decision.expiresAt) <= now
       })),
-      ledger: { events: ledger.events().slice(-60).reverse(), length: ledger.events().length, verified: ledger.verify() },
+      ledger: { events: ledger.events().slice(-300).reverse(), length: ledger.events().length, verified: ledger.verify() },
       billing: { mollie: safeMollieState(), payments: [...billing.payments.entries()].map(([id, p]) => ({ id, ...p })), plan: billing.plan, plans: PLANS },
       llmMode: llmMode(),
       policyVersion,
