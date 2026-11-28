@@ -51,6 +51,15 @@ async function api(method, path, body) {
 
 let latest = null;
 
+function enterMaiam() {
+  const welcome = $('welcome');
+  welcome.classList.add('leaving');
+  window.setTimeout(() => { welcome.hidden = true; }, 260);
+  if (!location.hash) location.hash = '#access';
+}
+
+$('welcome').addEventListener('click', enterMaiam);
+
 const act = (method, path, message, body) => async (event) => {
   const button = event.currentTarget;
   button.disabled = true;
