@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
+import { AgentRegistry } from './agent-registry.js';
+import { AuditLedger } from './audit-ledger.js';
 import { Decision, approveDecision, evaluateAction, mayExecute } from './policy-engine.js';
 
 const publicDirectory = join(dirname(fileURLToPath(import.meta.url)), '../public');
@@ -45,18 +47,18 @@ async function readJson(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-function auditEvent(type, details) {
-  return Object.freeze({
-    details,
-    id: crypto.randomUUID(),
-    occurredAt: new Date().toISOString(),
-    type
-  });
-}
-
 export function createMaiamServer() {
   const pendingActions = new Map();
-  const auditEvents = [];
+  const agents = new AgentRegistry();
+  const auditLedger = new AuditLedger();
+  agents.register({
+    agentId: 'agent_support',
+    allowedTools: ['send_email'],
+    displayName: 'Support Cat',
+    model: 'unconfigured',
+    ownerId: 'workspace_owner',
+    provider: 'unconfigured'
+  });
 
   return createServer(async (request, response) => {
     const url = new URL(request.url, `http://${request.headers.host}`);
@@ -73,24 +75,40 @@ export function createMaiamServer() {
     }
 
     if (request.method === 'GET' && url.pathname === '/api/audit') {
-      sendJson(response, 200, { events: auditEvents });
+      sendJson(response, 200, {
+        events: auditLedger.events().map((event) => ({
+          details: event.payload,
+          id: event.id,
+          occurredAt: event.occurredAt,
+          type: event.type
+        })),
+        verified: auditLedger.verify()
+      });
       return;
     }
 
     if (request.method === 'POST' && url.pathname === '/api/policy/evaluate') {
       try {
         const { action } = await readJson(request);
+        const agent = agents.requireActive(action.agentId, action.tool);
         const decision = evaluateAction({ action, policyVersion, rules: demoRules });
         pendingActions.set(decision.decisionId, { action, decision });
-        auditEvents.unshift(auditEvent('policy_evaluated', {
+        auditLedger.append({
+          actor: 'maiam_policy',
           agentId: action.agentId,
-          decision: decision.decision,
-          decisionId: decision.decisionId,
-          tool: action.tool
-        }));
+          correlationId: decision.decisionId,
+          payload: {
+            agentId: agent.agentId,
+            decision: decision.decision,
+            decisionId: decision.decisionId,
+            tool: action.tool
+          },
+          policyVersion,
+          type: 'policy_evaluated'
+        });
         sendJson(response, 201, { decision, executable: mayExecute({ action, decision }) });
-      } catch {
-        sendJson(response, 400, { error: 'A JSON-compatible action is required.' });
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
       }
       return;
     }
@@ -111,11 +129,18 @@ export function createMaiamServer() {
           decision: record.decision
         });
         pendingActions.set(decisionId, { ...record, decision });
-        auditEvents.unshift(auditEvent('approval_recorded', {
-          approverId,
-          decisionId,
-          executionAllowed: mayExecute({ action: record.action, decision })
-        }));
+        auditLedger.append({
+          actor: approverId,
+          agentId: record.action.agentId,
+          correlationId: decisionId,
+          payload: {
+            approverId,
+            decisionId,
+            executionAllowed: mayExecute({ action: record.action, decision })
+          },
+          policyVersion: decision.policyVersion,
+          type: 'approval_recorded'
+        });
         sendJson(response, 200, { decision, executable: mayExecute({ action: record.action, decision }) });
       } catch (error) {
         sendJson(response, 400, { error: error.message });

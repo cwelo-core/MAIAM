@@ -3,110 +3,70 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#121110">
-    <title>MAIAM — Agent control</title>
+    <meta name="theme-color" content="#111015">
+    <title>MAIAM — Agent control map</title>
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <main class="shell">
-      <aside class="sidebar">
-        <a class="brand" href="#overview" aria-label="MAIAM home">
-          <svg class="cat-mark" viewBox="0 0 64 64" aria-hidden="true">
-            <path d="M15 49V17l12 9 5-12 5 12 12-9v32c0 7-7 11-17 11S15 56 15 49Z" />
-            <circle cx="25" cy="40" r="3" /><circle cx="39" cy="40" r="3" />
-            <path d="M28 49c3 2 5 2 8 0" />
-          </svg>
-          <span>MAIAM</span>
-        </a>
-
+    <main class="application">
+      <aside class="rail">
+        <a class="wordmark" href="#map" aria-label="MAIAM home"><span class="sigil">M</span><span>MAIAM</span></a>
         <nav aria-label="Primary navigation">
-          <a class="nav-link active" href="#overview">Overview</a>
-          <a class="nav-link" href="#agents">Agents <span>03</span></a>
-          <a class="nav-link" href="#approvals">Approvals <span>01</span></a>
-          <a class="nav-link" href="#ledger">Audit ledger</a>
-          <a class="nav-link" href="#budget">Usage & budget</a>
+          <a class="rail-link active" href="#map"><span>01</span> Control map</a>
+          <a class="rail-link" href="#identity"><span>02</span> Identities</a>
+          <a class="rail-link" href="#approvals"><span>03</span> Decisions <b>1</b></a>
+          <a class="rail-link" href="#budget"><span>04</span> Cost intelligence</a>
+          <a class="rail-link" href="#ledger"><span>05</span> Evidence</a>
         </nav>
-
-        <div class="workspace-card">
-          <p>WORKSPACE</p>
-          <strong>Catnap Studio</strong>
-          <span>Control plane active</span>
-        </div>
+        <div class="rail-bottom"><span class="signal"></span><span>Control plane online</span></div>
       </aside>
 
-      <section class="content" id="overview">
-        <header class="topbar">
-          <div>
-            <p class="eyebrow">CONTROL ROOM / TODAY</p>
-            <h1>Good morning, Gunadeep.</h1>
-          </div>
-          <div class="operator"><span class="operator-dot"></span> Owner online</div>
+      <section class="workspace" id="map">
+        <header class="workspace-header">
+          <div><p class="overline">CATNAP STUDIO / RUNTIME GOVERNANCE</p><h1>Agent Control Map</h1></div>
+          <div class="header-state"><span class="signal"></span> All controls active <button class="owner">G</button></div>
         </header>
 
-        <section class="hero-grid" aria-label="MAIAM summary">
-          <article class="hero-card">
-            <div>
-              <p class="eyebrow">THE SENTINEL IS WATCHING</p>
-              <h2>Every agent action<br>has a human-shaped trail.</h2>
-              <p class="hero-copy">MAIAM verifies the agent, applies backend policy, and records what happened before anything consequential moves.</p>
-            </div>
-            <div class="sentinel" aria-hidden="true">
-              <svg viewBox="0 0 180 180">
-                <path d="M37 125V39l35 25L90 27l18 37 35-25v86c0 24-21 37-53 37s-53-13-53-37Z" />
-                <circle cx="69" cy="101" r="6" /><circle cx="111" cy="101" r="6" />
-                <path d="M78 122c8 6 16 6 24 0" />
-              </svg>
-            </div>
-          </article>
-          <article class="status-card">
-            <p class="eyebrow">PROTECTION STATUS</p>
-            <div class="status-value"><span></span> Enforcing</div>
-            <dl>
-              <div><dt>Active agents</dt><dd>03</dd></div>
-              <div><dt>Policies live</dt><dd>12</dd></div>
-              <div><dt>Open approvals</dt><dd>01</dd></div>
-            </dl>
-          </article>
+        <section class="map-stage" aria-label="Agent identity and access map">
+          <div class="map-copy"><p class="overline">LIVE AUTHORITY PATH</p><h2>Who can act.<br>What they can touch.<br>What it costs.</h2><p>MAIAM turns each AI action into a visible decision path—identity, policy, owner approval, evidence, and spend.</p></div>
+          <div class="map-lines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="access-node owner-node"><small>ACCOUNTABLE OWNER</small><strong>Gunadeep</strong><span>Workspace owner</span></div>
+          <div class="access-node agent-node"><span class="node-label">AGENT IDENTITY</span><strong>Support Cat</strong><span>agent_support</span><em>Active · L3</em></div>
+          <div class="access-node tool-node"><small>DECLARED TOOL</small><strong>send_email</strong><span>External communication</span></div>
+          <div class="access-node gate-node"><small>POLICY GATE</small><strong>Owner approval</strong><span>Required before execution</span></div>
+          <div class="access-node evidence-node"><small>EVIDENCE</small><strong>Hash-linked ledger</strong><span>Decision trace retained</span></div>
+          <figure class="sentinel-figure"><img src="/assets/maiam-sentinel.png" alt="MAIAM black cat sentinel mascot"><figcaption>The Sentinel · watchful, never autonomous</figcaption></figure>
         </section>
 
-        <section class="workspace-grid">
-          <article class="panel action-panel" id="approvals">
-            <div class="panel-heading">
-              <div><p class="eyebrow">NEEDS YOUR EYES</p><h2>Approve an action</h2></div>
-              <span class="pill amber" id="decision-label">Waiting</span>
-            </div>
-            <div class="agent-row">
-              <div class="avatar">S</div>
-              <div><strong>Support Cat</strong><span>agent_support · Customer care</span></div>
-              <span class="risk">HIGH IMPACT</span>
-            </div>
-            <div class="action-detail">
-              <span>Proposed tool</span><strong>send_email</strong>
-              <span>Recipient</span><strong>customer@example.com</strong>
-            </div>
-            <p class="reason" id="reason">External customer communication requires owner approval.</p>
-            <div class="action-buttons">
-              <button class="button secondary" id="evaluate-button">Review policy</button>
-              <button class="button primary" id="approve-button" disabled>Approve action</button>
+        <section class="control-grid">
+          <article class="control-panel decision-panel" id="approvals">
+            <div class="panel-title"><div><p class="overline">ACTION WAITING AT THE GATE</p><h2>External communication</h2></div><span class="badge waiting" id="decision-label">Not evaluated</span></div>
+            <div class="request-summary"><span class="request-index">L3</span><div><strong>Support Cat wants to use <code>send_email</code></strong><span>customer@example.com · customer outreach</span></div></div>
+            <div class="control-spec"><div><span>Identity</span><strong>agent_support</strong></div><div><span>Policy</span><strong>Customer communication / v1</strong></div><div><span>Execution</span><strong>Blocked until valid decision</strong></div></div>
+            <p class="reason" id="reason">Policy has not been evaluated for this action.</p>
+            <div class="actions"><button class="button outline" id="evaluate-button">Evaluate action</button><button class="button solid" id="approve-button" disabled>Approve exact action</button></div>
+          </article>
+
+          <article class="control-panel identity-panel" id="identity">
+            <div class="panel-title"><div><p class="overline">IDENTITY INVENTORY</p><h2>Authority by agent</h2></div><button class="quiet-button">Registry ↗</button></div>
+            <div class="identity-list">
+              <div class="identity-row current"><span class="initial">SC</span><div><strong>Support Cat</strong><small>Gunadeep · L3 approval</small></div><span class="status active-status">Active</span></div>
+              <div class="identity-row"><span class="initial dim">RS</span><div><strong>Research Scout</strong><small>Unassigned · L1 read only</small></div><span class="status active-status">Active</span></div>
+              <div class="identity-row"><span class="initial dim">FW</span><div><strong>Finance Watch</strong><small>Unassigned · L0 no execution</small></div><span class="status inactive-status">Offline</span></div>
             </div>
           </article>
 
-          <article class="panel ledger-panel" id="ledger">
-            <div class="panel-heading">
-              <div><p class="eyebrow">EVIDENCE, NOT GUESSWORK</p><h2>Latest ledger events</h2></div>
-              <button class="text-button" id="refresh-events">Refresh</button>
-            </div>
-            <ol class="event-list" id="event-list">
-              <li><span class="event-icon neutral">⌁</span><div><strong>No events yet</strong><p>Review the policy to begin the trail.</p></div></li>
-            </ol>
+          <article class="control-panel budget-panel" id="budget">
+            <div class="panel-title"><div><p class="overline">COST INTELLIGENCE</p><h2>Budget guardrail</h2></div><span class="badge neutral">Estimate</span></div>
+            <div class="budget-figure"><strong>€18.42</strong><span>reserved or spent · €50.00 cap</span></div>
+            <div class="budget-track"><span></span><i></i></div>
+            <div class="budget-meta"><span>37% of workspace budget</span><strong>€31.58 stays available</strong></div>
+            <div class="cost-sources"><div><span>Provider-reported usage</span><strong>Connect OpenAI</strong></div><div><span>MAIAM rate-card estimate</span><strong>€18.42</strong></div></div>
           </article>
 
-          <article class="panel budget-panel" id="budget">
-            <div class="panel-heading"><div><p class="eyebrow">OPENAI USAGE</p><h2>Budget, in view</h2></div><span class="pill">Demo data</span></div>
-            <div class="budget-number">€18.42 <span>/ €50.00</span></div>
-            <div class="meter"><span></span></div>
-            <div class="budget-notes"><span>37% reserved or spent</span><strong>€31.58 available</strong></div>
-            <p class="fine-print">Provider-reported usage and MAIAM cost estimates will remain visibly separate when the OpenAI connection is configured.</p>
+          <article class="control-panel ledger-panel" id="ledger">
+            <div class="panel-title"><div><p class="overline">VERIFIABLE HISTORY</p><h2>Evidence ledger</h2></div><button class="quiet-button" id="refresh-events">Refresh</button></div>
+            <ol class="event-list" id="event-list"><li><span class="event-dot"></span><div><strong>No decisions recorded</strong><p>Evaluate the action to start an evidence chain.</p></div></li></ol>
           </article>
         </section>
       </section>

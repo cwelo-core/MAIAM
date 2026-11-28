@@ -12,57 +12,108 @@ const eventList = document.querySelector('#event-list');
 const reason = document.querySelector('#reason');
 let pendingDecisionId;
 
-function formatEvent(event) {
-  const label = event.type.replaceAll('_', ' ');
+function formatEventType(type) {
+  return type.replaceAll('_', ' ').replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function eventElement(event) {
+  const item = document.createElement('li');
+  const dot = document.createElement('span');
+  const content = document.createElement('div');
+  const title = document.createElement('strong');
+  const metadata = document.createElement('p');
   const time = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(event.occurredAt));
-  return `<li><span class="event-icon ${event.type === 'approval_recorded' ? 'approved' : 'evaluated'}">${event.type === 'approval_recorded' ? '✓' : '⌁'}</span><div><strong>${label}</strong><p>${event.details.agentId ?? 'Owner'} · ${time}</p></div></li>`;
+
+  dot.className = 'event-dot';
+  title.textContent = formatEventType(event.type);
+  metadata.textContent = `${event.details.agentId ?? event.details.approverId ?? 'Control plane'} · ${time}`;
+  content.append(title, metadata);
+  item.append(dot, content);
+  return item;
+}
+
+function emptyEventElement() {
+  const item = document.createElement('li');
+  const dot = document.createElement('span');
+  const content = document.createElement('div');
+  const title = document.createElement('strong');
+  const message = document.createElement('p');
+
+  dot.className = 'event-dot';
+  title.textContent = 'No decisions recorded';
+  message.textContent = 'Evaluate the action to start an evidence chain.';
+  content.append(title, message);
+  item.append(dot, content);
+  return item;
 }
 
 async function refreshEvents() {
   const response = await fetch('/api/audit');
   const { events } = await response.json();
-  eventList.innerHTML = events.length
-    ? events.map(formatEvent).join('')
-    : '<li><span class="event-icon neutral">⌁</span><div><strong>No events yet</strong><p>Review the policy to begin the trail.</p></div></li>';
+  eventList.replaceChildren(...(events.length ? events.map(eventElement) : [emptyEventElement()]));
+}
+
+async function readResponse(response) {
+  const body = await response.json();
+
+  if (!response.ok) {
+    throw new Error(body.error ?? 'The control plane could not process this request.');
+  }
+
+  return body;
 }
 
 evaluateButton.addEventListener('click', async () => {
   evaluateButton.disabled = true;
   evaluateButton.textContent = 'Evaluating…';
-  const response = await fetch('/api/policy/evaluate', {
-    body: JSON.stringify({ action: proposedAction }),
-    headers: { 'content-type': 'application/json' },
-    method: 'POST'
-  });
-  const { decision } = await response.json();
-  pendingDecisionId = decision.decisionId;
-  reason.textContent = decision.reason;
-  decisionLabel.textContent = 'Approval required';
-  decisionLabel.className = 'pill amber';
-  approveButton.disabled = false;
-  evaluateButton.textContent = 'Policy evaluated';
-  await refreshEvents();
+
+  try {
+    const response = await fetch('/api/policy/evaluate', {
+      body: JSON.stringify({ action: proposedAction }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST'
+    });
+    const { decision } = await readResponse(response);
+    pendingDecisionId = decision.decisionId;
+    reason.textContent = decision.reason;
+    decisionLabel.textContent = 'Approval required';
+    decisionLabel.className = 'badge approval';
+    approveButton.disabled = false;
+    evaluateButton.textContent = 'Policy evaluated';
+    await refreshEvents();
+  } catch (error) {
+    reason.textContent = error.message;
+    evaluateButton.disabled = false;
+    evaluateButton.textContent = 'Retry evaluation';
+  }
 });
 
 approveButton.addEventListener('click', async () => {
   approveButton.disabled = true;
   approveButton.textContent = 'Recording…';
-  const response = await fetch('/api/policy/approve', {
-    body: JSON.stringify({ approverId: 'workspace_owner', decisionId: pendingDecisionId }),
-    headers: { 'content-type': 'application/json' },
-    method: 'POST'
-  });
-  const { decision, executable } = await response.json();
-  if (!executable) {
-    reason.textContent = 'The approval could not be verified.';
-    return;
-  }
 
-  decisionLabel.textContent = 'Approved';
-  decisionLabel.className = 'pill green';
-  reason.textContent = `Approved by ${decision.approverId}. The execution gate is now open for this exact action.`;
-  approveButton.textContent = 'Action approved';
-  await refreshEvents();
+  try {
+    const response = await fetch('/api/policy/approve', {
+      body: JSON.stringify({ approverId: 'workspace_owner', decisionId: pendingDecisionId }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST'
+    });
+    const { decision, executable } = await readResponse(response);
+
+    if (!executable) {
+      throw new Error('The approval could not be verified.');
+    }
+
+    decisionLabel.textContent = 'Approved';
+    decisionLabel.className = 'badge approved';
+    reason.textContent = `Approved by ${decision.approverId}. The execution gate is open only for this exact action.`;
+    approveButton.textContent = 'Action approved';
+    await refreshEvents();
+  } catch (error) {
+    reason.textContent = error.message;
+    approveButton.disabled = false;
+    approveButton.textContent = 'Retry approval';
+  }
 });
 
 document.querySelector('#refresh-events').addEventListener('click', refreshEvents);

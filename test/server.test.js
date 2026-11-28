@@ -46,6 +46,6 @@ test('approval is recorded server-side before an action becomes executable', asy
 
     const audit = await fetch(`${baseUrl}/api/audit`);
     const auditBody = await audit.json();
-    assert.deepEqual(auditBody.events.map((event) => event.type), ['approval_recorded', 'policy_evaluated']);
+    assert.deepEqual(auditBody.events.map((event) => event.type), ['policy_evaluated', 'approval_recorded']);
   });
 });
