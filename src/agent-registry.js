@@ -101,6 +101,7 @@ export class AgentRegistry {
     const tools = new Set(agent.allowedTools);
     if (enabled) tools.add(tool); else tools.delete(tool);
     const updated = Object.freeze({ ...agent, allowedTools: Object.freeze([...tools]) });
+    this.#persistence?.saveAgent(updated);
     this.#agents.set(agentId, updated);
     return updated;
   }

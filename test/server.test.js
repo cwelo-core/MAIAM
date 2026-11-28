@@ -210,16 +210,21 @@ test('state exposes the server-computed policy outcome for each tool', async () 
   });
 });
 
-test('SQLite keeps agent identity, decisions, and a verifiable ledger after a restart', async () => {
+test('SQLite keeps agent identity, access changes, decisions, and a verifiable ledger after a restart', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'maiam-persistence-'));
   const databasePath = join(directory, 'maiam.sqlite');
   let server;
   let seeded;
+  let seedCallbacks = 0;
 
   const start = async () => {
     server = createMaiamServer({
       databasePath,
-      onSeed: (value) => { seeded ??= value; },
+      onSeed: (value) => {
+        seedCallbacks += 1;
+        assert.ok(value, 'the bootstrap hook receives a newly-created identity only');
+        seeded ??= value;
+      },
       ownerToken: 'restart-owner-token'
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -236,9 +241,19 @@ test('SQLite keeps agent identity, decisions, and a verifiable ledger after a re
     });
     assert.equal(proposed.status, 201);
     const firstDecision = (await proposed.json()).decision;
+
+    const firstOwnerLogin = await fetch(`${firstBase}/login?token=restart-owner-token`, { redirect: 'manual' });
+    const firstOwnerCookie = firstOwnerLogin.headers.get('set-cookie').split(';')[0];
+    const revoked = await fetch(`${firstBase}/api/agents/agent_support/tools`, {
+      body: JSON.stringify({ enabled: false, tool: 'crm.lookup' }),
+      headers: { cookie: firstOwnerCookie, 'content-type': 'application/json' },
+      method: 'POST'
+    });
+    assert.equal(revoked.status, 200);
     await stop();
 
     const secondBase = await start();
+    assert.equal(seedCallbacks, 1, 'the existing seeded agent does not trigger bootstrap again');
     const lookup = await fetch(`${secondBase}/api/v1/actions/${firstDecision.decisionId}`, {
       headers: { authorization: `Bearer ${seeded.apiKey}` }
     });
@@ -250,6 +265,7 @@ test('SQLite keeps agent identity, decisions, and a verifiable ledger after a re
     const persistedState = await state.json();
     assert.equal(persistedState.ledger.verified, true, 'the persisted hash chain still verifies');
     assert.ok(persistedState.decisions.some((decision) => decision.decisionId === firstDecision.decisionId));
+    assert.equal(persistedState.agents.find((agent) => agent.agentId === 'agent_support').tools.includes('crm.lookup'), false, 'owner access revocation persists after restart');
 
     await stop();
     const database = await readFile(databasePath);

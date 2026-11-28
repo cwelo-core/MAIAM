@@ -129,7 +129,9 @@ export function createMaiamServer({
   const seeded = seed && !agents.get('agent_support') ? registerAgent({
     agentId: 'agent_support', budgetUsd: 0.05, displayName: 'Support Cat', tools: ['crm.lookup', 'llm.generate', 'email.send', 'payments.refund']
   }) : null;
-  onSeed?.(seeded);
+  // A persistent server only seeds a new identity once. Do not call the
+  // bootstrap hook on later starts: it receives a real key only at creation.
+  if (seeded) onSeed?.(seeded);
 
   // What policy would do if this agent holds this tool. Computed server-side so the UI never re-implements policy.
   const outcomeOf = (agentId, tool) => evaluateAction({ action: { agentId, args: {}, risk: riskOf(tool), tool }, policyVersion, rules }).decision;
