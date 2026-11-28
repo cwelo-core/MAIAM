@@ -9,7 +9,7 @@ import { AuditLedger } from './audit-ledger.js';
 import { generate, llmMode } from './llm.js';
 import { createPayment, fetchPayment, mollieConfigured } from './mollie.js';
 import {
-  Decision, DecisionStateError, actionDigest, approveDecision, consumeDecision, evaluateAction, mayExecute, rejectDecision
+  Decision, DecisionStateError, PolicyValidationError, actionDigest, approveDecision, consumeDecision, evaluateAction, mayExecute, normalizePolicyRules, rejectDecision
 } from './policy-engine.js';
 import { riskOf, toolCatalog } from './tools.js';
 import { BudgetExceededError, createRateCard, createUsageBudget } from './usage-budget.js';
@@ -19,14 +19,13 @@ const OWNER_ID = 'workspace_owner';
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_DECISIONS = 500;
 const PLANS = { free: { label: 'Free', workspaceUsd: 0.25 }, pro: { label: 'Pro', priceEur: 29, workspaceUsd: 25 } };
-export const policyVersion = '2026-11-28.2';
-
-// Risk-tiered rules, first match wins. Anything unmatched (unknown tool/risk) is blocked by the engine.
-const rules = [
-  { agentIds: ['*'], tools: ['*'], risks: ['critical'], decision: Decision.BLOCK, reason: 'Critical-risk tools are never delegated to agents.' },
-  { agentIds: ['*'], tools: ['*'], risks: ['high'], decision: Decision.APPROVAL_REQUIRED, reason: 'High-risk action needs the accountable owner to approve this exact request.' },
-  { agentIds: ['*'], tools: ['*'], risks: ['low'], decision: Decision.ALLOW, reason: 'Low-risk tool declared for this agent.' }
-];
+const DEFAULT_POLICY_RULES = normalizePolicyRules([
+  { id: 'refund-over-1000-block', agentIds: ['*'], tools: ['payments.refund'], arguments: [{ field: 'amountEur', operator: '>', value: 1000 }], decision: Decision.BLOCK, reason: 'Refunds above EUR 1,000 are blocked by company policy.' },
+  { id: 'refund-over-100-approval', agentIds: ['*'], tools: ['payments.refund'], arguments: [{ field: 'amountEur', operator: '>', value: 100 }], decision: Decision.APPROVAL_REQUIRED, reason: 'Refunds above EUR 100 need owner approval.' },
+  { id: 'refund-up-to-100-allow', agentIds: ['*'], tools: ['payments.refund'], arguments: [{ field: 'amountEur', operator: '>=', value: 0 }, { field: 'amountEur', operator: '<=', value: 100 }], decision: Decision.ALLOW, reason: 'Refunds up to EUR 100 are pre-authorised.' },
+  { id: 'external-email-approval', agentIds: ['*'], tools: ['email.send'], decision: Decision.APPROVAL_REQUIRED, reason: 'External email needs the accountable owner to approve this exact request.' },
+  { id: 'safe-read-and-model', agentIds: ['*'], tools: ['crm.lookup', 'llm.generate'], decision: Decision.ALLOW, reason: 'This declared read or model action is pre-authorised.' }
+]);
 
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -96,9 +95,29 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
   // ponytail: single local owner session stands in for real SSO; it is only issued to a page served by this process.
   const ownerSession = randomBytes(32).toString('base64url');
   const loginToken = ownerToken; // printed to the server console only; agents never see it
+  let policyRules = DEFAULT_POLICY_RULES;
+  let policyRevision = 1;
+  const currentPolicyVersion = () => `policy-${policyRevision}`;
 
   const audit = (type, { actor = 'maiam', agentId = null, correlationId = randomUUID(), payload = {} } = {}) =>
-    ledger.append({ actor, agentId, correlationId, payload, policyVersion, type });
+    ledger.append({ actor, agentId, correlationId, payload, policyVersion: currentPolicyVersion(), type });
+
+  function policy() {
+    return { rules: policyRules, version: currentPolicyVersion() };
+  }
+
+  function replacePolicy(owner, body) {
+    const nextRules = normalizePolicyRules(body.rules);
+    const previousVersion = currentPolicyVersion();
+    policyRules = nextRules;
+    policyRevision += 1;
+    const next = policy();
+    audit('policy_rules_updated', {
+      actor: owner,
+      payload: { previousVersion, rules: next.rules, version: next.version }
+    });
+    return next;
+  }
 
   function registerAgent({ agentId, displayName, tools, budgetUsd, parentId = null, ownerId = OWNER_ID }) {
     const agent = agents.register({ agentId, allowedTools: tools, displayName, ownerId, parentId, model: llmMode(), provider: 'openai' });
@@ -114,7 +133,11 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
   onSeed?.(seeded);
 
   // What policy would do if this agent holds this tool. Computed server-side so the UI never re-implements policy.
-  const outcomeOf = (agentId, tool) => evaluateAction({ action: { agentId, args: {}, risk: riskOf(tool), tool }, policyVersion, rules }).decision;
+  const outcomeOf = (agentId, tool) => evaluateAction({
+    action: { agentId, args: {}, risk: riskOf(tool), tool },
+    policyVersion: currentPolicyVersion(),
+    rules: policyRules
+  }).decision;
 
   function storeDecision(record) {
     decisions.set(record.decision.decisionId, record);
@@ -150,20 +173,20 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     let decision;
 
     if (agent.status !== 'active') {
-      decision = evaluateAction({ action, policyVersion, rules: [{ agentIds: ['*'], tools: ['*'], risks: ['*'], decision: Decision.BLOCK, reason: 'Agent is suspended by its owner.' }] });
+      decision = evaluateAction({ action, policyVersion: currentPolicyVersion(), rules: [{ id: 'agent-suspended', agentIds: ['*'], tools: ['*'], decision: Decision.BLOCK, reason: 'Agent is suspended by its owner.' }] });
     } else if (!agent.allowedTools.includes(tool)) {
-      decision = evaluateAction({ action, policyVersion, rules: [{ agentIds: ['*'], tools: ['*'], risks: ['*'], decision: Decision.BLOCK, reason: `Tool ${tool} is not declared for this agent.` }] });
+      decision = evaluateAction({ action, policyVersion: currentPolicyVersion(), rules: [{ id: 'tool-not-declared', agentIds: ['*'], tools: ['*'], decision: Decision.BLOCK, reason: `Tool ${tool} is not declared for this agent.` }] });
     } else {
-      decision = evaluateAction({ action, policyVersion, rules });
+      decision = evaluateAction({ action, policyVersion: currentPolicyVersion(), rules: policyRules });
     }
 
     storeDecision({ action, createdAt: new Date().toISOString(), decision, execution: null });
     audit('policy_evaluated', {
       agentId: agent.agentId,
       correlationId: decision.decisionId,
-      payload: { actionDigest: decision.actionDigest, decision: decision.decision, reason: decision.reason, risk: action.risk, tool }
+      payload: { actionDigest: decision.actionDigest, decision: decision.decision, reason: decision.reason, risk: action.risk, ruleId: decision.ruleId, tool }
     });
-    return { decision, executable: mayExecute({ action, decision }) };
+    return { decision, executable: mayExecute({ action, decision, policyVersion: currentPolicyVersion() }) };
   }
 
   async function executeAction(agent, decisionId, body) {
@@ -182,7 +205,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     if (!agent.allowedTools.includes(tool)) refuse('Tool is no longer declared for this agent. Access was revoked.');
     if (record.decision.status === 'consumed') refuse('This decision was already used. Each approval runs exactly once.');
     if (record.decision.actionDigest !== actionDigest(action)) refuse('Action differs from what was evaluated. Changed arguments need a new decision.');
-    if (!mayExecute({ action, decision: record.decision })) refuse(`Decision does not permit execution (${record.decision.decision}, ${record.decision.status}).`);
+    if (!mayExecute({ action, decision: record.decision, policyVersion: currentPolicyVersion() })) refuse(`Decision does not permit execution (${record.decision.decision}, ${record.decision.status}).`);
 
     record.decision = consumeDecision({ decision: record.decision });
     audit('execution_started', { agentId: agent.agentId, correlationId, payload: { tool } });
@@ -295,6 +318,9 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     const record = findDecision(decisionId);
     const agent = agents.get(record.action.agentId);
     if (agent.ownerId !== owner) throw new HttpError(403, 'Only the accountable owner can review this agent.');
+    if (record.decision.policyVersion !== currentPolicyVersion()) {
+      throw new HttpError(409, 'Policy changed. Evaluate the action again before reviewing it.');
+    }
     try {
       record.decision = approve
         ? approveDecision({ action: record.action, approverId: owner, decision: record.decision })
@@ -341,7 +367,8 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
       ledger: { events: ledger.events().slice(-300).reverse(), length: ledger.events().length, verified: ledger.verify() },
       billing: { mollie: safeMollieState(), payments: [...billing.payments.entries()].map(([id, p]) => ({ id, ...p })), plan: billing.plan, plans: PLANS },
       llmMode: llmMode(),
-      policyVersion,
+      policy: policy(),
+      policyVersion: currentPolicyVersion(),
       tools: Object.entries(toolCatalog).map(([tool, { label, risk }]) => ({ label, outcome: outcomeOf('catalogue', tool), risk, tool }))
     };
   }
@@ -354,7 +381,7 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
       const agent = requireAgent(req);
       const record = findDecision(id);
       if (record.action.agentId !== agent.agentId) throw new HttpError(404, 'Decision not found.');
-      return [200, { decision: record.decision, executable: mayExecute(record) }];
+      return [200, { decision: record.decision, executable: mayExecute({ ...record, policyVersion: currentPolicyVersion() }) }];
     }],
     ['POST', /^\/api\/v1\/actions\/([\w-]+)\/execute$/, async (req, [id]) => [200, await executeAction(requireAgent(req), id, await readJson(req))]],
     ['POST', /^\/api\/v1\/agents\/delegate$/, async (req) => {
@@ -381,10 +408,23 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
       for (const [id, payment] of billing.payments) if (!payment.granted) await syncPayment(id, 'return_page');
       return [200, { plan: billing.plan }];
     }],
+    ['GET', /^\/api\/policy$/, async (req) => {
+      requireOwner(req);
+      return [200, policy()];
+    }],
+    ['PUT', /^\/api\/policy\/rules$/, async (req) => {
+      const owner = requireOwner(req);
+      try {
+        return [200, replacePolicy(owner, await readJson(req))];
+      } catch (error) {
+        if (error instanceof PolicyValidationError) throw new HttpError(400, error.message);
+        throw error;
+      }
+    }],
     ['GET', /^\/api\/state$/, async (req) => { requireOwner(req); return [200, state()]; }],
     ['GET', /^\/api\/audit\/export$/, async (req) => {
       requireOwner(req);
-      return [200, { exportedAt: new Date().toISOString(), policyVersion, verified: ledger.verify(), events: ledger.events() }, { 'content-disposition': 'attachment; filename="maiam-ledger.json"' }];
+      return [200, { exportedAt: new Date().toISOString(), policyVersion: currentPolicyVersion(), verified: ledger.verify(), events: ledger.events() }, { 'content-disposition': 'attachment; filename="maiam-ledger.json"' }];
     }],
     ['POST', /^\/api\/agents$/, async (req) => {
       requireOwner(req);
