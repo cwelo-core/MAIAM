@@ -142,6 +142,57 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
     return record;
   }
 
+  function mcpReply(id, result) {
+    return { id: id ?? null, jsonrpc: '2.0', result };
+  }
+
+  function mcpError(id, code, message) {
+    return { error: { code, message }, id: id ?? null, jsonrpc: '2.0' };
+  }
+
+  async function handleMcp(agent, message) {
+    if (message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
+      return mcpError(message.id, -32600, 'Invalid JSON-RPC request.');
+    }
+    if (message.method === 'initialize') {
+      return mcpReply(message.id, { capabilities: { tools: {} }, protocolVersion: '2024-11-05', serverInfo: { name: 'maiam-gateway', version: '0.2.0' } });
+    }
+    if (message.method === 'tools/list') {
+      return mcpReply(message.id, {
+        tools: agent.allowedTools.map((tool) => ({
+          description: `Governed by MAIAM. Server-owned risk: ${riskOf(tool)}.`,
+          inputSchema: { additionalProperties: true, properties: {}, type: 'object' },
+          name: tool
+        }))
+      });
+    }
+    if (message.method !== 'tools/call') return mcpError(message.id, -32601, 'Method not found.');
+
+    const action = { args: message.params?.arguments ?? {}, tool: message.params?.name };
+    let proposed;
+    try {
+      proposed = proposeAction(agent, action);
+    } catch (error) {
+      return mcpError(message.id, -32602, error.message);
+    }
+    const decision = proposed.decision;
+    if (decision.decision === Decision.BLOCK) {
+      return mcpReply(message.id, { content: [{ text: decision.reason, type: 'text' }], isError: true, structuredContent: { decision } });
+    }
+    if (decision.decision === Decision.APPROVAL_REQUIRED) {
+      return mcpReply(message.id, {
+        content: [{ text: 'MAIAM is waiting for the accountable owner to approve this exact action.', type: 'text' }],
+        structuredContent: { decision, executable: false }
+      });
+    }
+    try {
+      const executed = await executeAction(agent, decision.decisionId, action);
+      return mcpReply(message.id, { content: [{ text: JSON.stringify(executed.result), type: 'text' }], structuredContent: { decisionId: decision.decisionId, result: executed.result } });
+    } catch (error) {
+      return mcpReply(message.id, { content: [{ text: error.message, type: 'text' }], isError: true });
+    }
+  }
+
   // --- Agent API: identity always comes from the key, risk always from the server catalogue ---
 
   function proposeAction(agent, body) {
@@ -471,6 +522,12 @@ export function createMaiamServer({ seed = true, onSeed, ownerToken = process.en
         const id = new URLSearchParams(raw).get('id');
         if (id && safeMollieState() === 'test') await syncPayment(id, 'webhook');
         send(response, 200, { ok: true }); // the body is only a hint; status comes from fetchPayment
+        return;
+      }
+
+      if (request.method === 'POST' && pathname === '/mcp') {
+        const agent = requireAgent(request);
+        send(response, 200, await handleMcp(agent, await readJson(request)));
         return;
       }
 
