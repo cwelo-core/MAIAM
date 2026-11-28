@@ -3,24 +3,27 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f5f1ee">
-    <title>MAIAM · Agent access control</title>
+    <meta name="theme-color" content="#0b0b0e">
+    <title>MAIAM · Sentinel control plane</title>
     <link rel="icon" href="/assets/maiam-sentinel.png">
     <link rel="stylesheet" href="/styles.css">
   </head>
-  <body>
+  <body data-theme="sentinel-dark">
     <div class="shell">
       <aside class="sidebar">
         <div class="brand">
           <img src="/assets/maiam-sentinel.png" alt="" width="36" height="36">
-          <div><strong>MAIAM</strong><span>Access for AI agents</span></div>
+          <div><strong>MAIAM</strong><span>Sentinel control plane</span></div>
         </div>
         <nav aria-label="Pages">
-          <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a>
+          <span class="nav-label">Control</span>
           <a href="#access" data-nav="access"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/></svg>Access map</a>
           <a href="#approvals" data-nav="approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>Approvals <b class="nav-badge" id="nav-pending" hidden></b></a>
+          <span class="nav-label">Evidence</span>
           <a href="#spend" data-nav="spend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Spend</a>
           <a href="#ledger" data-nav="ledger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/></svg>Audit log</a>
+          <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a>
+          <span class="nav-label">Workspace</span>
           <a href="#plans" data-nav="plans"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Plans</a>
         </nav>
         <div class="side-foot" id="side-foot"></div>
@@ -48,7 +51,7 @@
 
           <!-- Overview -->
           <section class="page" data-page="overview" hidden>
-            <header class="page-head"><h1>Overview</h1><p>Every agent action is decided by the server before it runs.</p></header>
+            <header class="page-head"><span class="eyebrow">LIVE CONTROL PLANE</span><h1>Overview</h1><p>Every agent action is decided by the server before it runs.</p></header>
             <div class="stats" id="stats"></div>
             <div class="cols">
               <div class="stack">
@@ -83,7 +86,7 @@
 
           <!-- Access map -->
           <section class="page" data-page="access" hidden>
-            <header class="page-head"><h1>Access map</h1><p>Who can act, with which tools, and what policy does about it. Click an agent or tool. Flip a switch to change access.</p></header>
+            <header class="page-head"><span class="eyebrow">AUTHORITY GRAPH</span><h1>Access map</h1><p>Who can act, with which tools, and what MAIAM will enforce. Select an agent or tool to inspect its real authority.</p></header>
             <div class="access-grid">
               <section class="card map-card">
                 <div class="card-head">
@@ -103,7 +106,7 @@
 
           <!-- Approvals -->
           <section class="page" data-page="approvals" hidden>
-            <header class="page-head"><h1>Approvals</h1><p>High-risk actions stop here. Approving covers these exact arguments, once, for five minutes.</p></header>
+            <header class="page-head"><span class="eyebrow">HUMAN DECISION GATE</span><h1>Approvals</h1><p>High-risk actions stop here. Approval covers these exact arguments, once, for five minutes.</p></header>
             <section class="card"><div class="card-body"><div id="gate" class="gate"></div></div></section>
             <section class="card">
               <div class="card-head"><h2>Every decision</h2></div>
@@ -118,7 +121,7 @@
 
           <!-- Spend -->
           <section class="page" data-page="spend" hidden>
-            <header class="page-head"><h1>Spend</h1><p>What OpenAI reports and what MAIAM estimates, side by side and never mixed.</p></header>
+            <header class="page-head"><span class="eyebrow">COST BOUNDARY</span><h1>Spend</h1><p>Usage MAIAM sees and its own estimate, side by side and never mixed.</p></header>
             <div class="cols even">
               <section class="card">
                 <div class="card-head"><h2>Workspace budget</h2><span class="tag" id="plan-tag"></span></div>
@@ -133,7 +136,7 @@
 
           <!-- Audit log -->
           <section class="page" data-page="ledger" hidden>
-            <header class="page-head"><h1>Audit log</h1><p>Each event carries the hash of the one before it. Edit any past event and verification fails.</p></header>
+            <header class="page-head"><span class="eyebrow">EVIDENCE STREAM</span><h1>Audit log</h1><p>Each event carries the hash of the one before it. Edit a past event and verification fails.</p></header>
             <section class="card">
               <div class="card-head">
                 <div class="banner" id="ledger-banner"></div>
@@ -148,7 +151,7 @@
 
           <!-- Plans -->
           <section class="page" data-page="plans" hidden>
-            <header class="page-head"><h1>Plans</h1><p>Everything that protects you is in every plan. You pay for headroom.</p></header>
+            <header class="page-head"><span class="eyebrow">WORKSPACE HEADROOM</span><h1>Plans</h1><p>Everything that protects you is in every plan. You pay for headroom.</p></header>
             <div class="plans" id="plans"></div>
             <section class="card">
               <div class="card-head"><h2>Included in every plan</h2></div>

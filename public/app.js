@@ -69,8 +69,9 @@ const isPending = (d) => d.status === 'pending_approval' && !d.expired;
 /* ---------- chrome ---------- */
 
 function renderChrome(state) {
+  const modelLabel = state.llmMode === 'openai' ? 'OpenAI' : 'Model usage';
   $('pills').replaceChildren(
-    h('span', { class: 'pill' }, h('span', { class: `dot ${state.llmMode === 'openai' ? 'ok' : 'warn'}` }), 'OpenAI ', h('b', {}, state.llmMode === 'openai' ? 'connected' : 'simulated')),
+    h('span', { class: 'pill' }, h('span', { class: `dot ${state.llmMode === 'openai' ? 'ok' : 'warn'}` }), modelLabel, ' ', h('b', {}, state.llmMode === 'openai' ? 'connected' : 'simulated')),
     h('span', { class: 'pill' }, h('span', { class: `dot ${state.billing.mollie === 'test' ? 'ok' : 'warn'}` }), 'Mollie ', h('b', {}, state.billing.mollie === 'test' ? 'test mode' : 'not connected')),
     h('span', { class: 'pill' }, h('span', { class: `dot ${state.ledger.verified ? 'ok' : 'bad'}` }), 'Audit chain ', h('b', {}, state.ledger.verified ? 'verified' : 'BROKEN')));
   $('side-foot').replaceChildren(h('span', {}, 'Signed in as ', h('b', {}, 'workspace_owner')), h('span', {}, `Policy ${state.policyVersion}`));
@@ -396,6 +397,7 @@ function renderInspector(state) {
       h('div', {}, h('h2', {}, agent.displayName), h('span', { class: 'mono' }, agent.agentId)),
       h('span', { class: `badge ${off ? 'block' : 'allow'}` }, off ? 'Suspended' : 'Active')),
     h('p', { class: 'hint', style: 'margin-top:8px' }, parent ? `Sub-agent of ${parent.displayName}. It can never hold more than its parent.` : `Owned by ${agent.ownerId}. Approvals for this agent come to you.`),
+    h('p', { class: 'source-line mono' }, `framework: ${agent.framework ?? 'custom'} · identity: server-verified key`),
     h('div', { class: 'insp-section' }, h('h3', {}, 'Budget'),
       h('div', { class: 'sources' }, h('div', {}, h('span', {}, 'Used (MAIAM estimate)'), h('strong', { class: 'mono' }, usd(spent))), h('div', {}, h('span', {}, 'Cap'), h('strong', { class: 'mono' }, usd(agent.budget.limitUsd)))),
       h('div', { class: `bar${pct > 90 ? ' bad' : pct > 70 ? ' warn' : ''}` }, h('span', { style: `width:${pct}%` }))),
@@ -422,17 +424,21 @@ function renderAccess(state) {
 function renderSpend(state) {
   const { budget, billing } = state;
   const plan = billing.plans[billing.plan];
+  const providerSource = state.llmMode === 'openai' ? 'OpenAI response usage via MAIAM' : 'MAIAM simulator (not provider billing)';
   $('plan-tag').textContent = `${plan.label} plan`;
   const pct = Math.min(100, ((budget.committedUsd + budget.reservedUsd) / budget.limitUsd) * 100);
   $('spend-summary').replaceChildren(
     h('div', { class: 'big' }, usd(budget.committedUsd), h('small', {}, ` of ${usd(budget.limitUsd)} cap`)),
     h('div', { class: `bar${pct > 90 ? ' bad' : pct > 70 ? ' warn' : ''}` }, h('span', { style: `width:${pct}%` })),
     h('div', { class: 'sources' },
+      h('div', {}, h('span', {}, 'Usage source'), h('strong', { class: 'mono' }, providerSource)),
       h('div', {}, h('span', {}, 'Provider-reported tokens'), h('strong', { class: 'mono' }, `${budget.providerReported.inputTokens} in · ${budget.providerReported.outputTokens} out`)),
       h('div', {}, h('span', {}, 'MAIAM estimate'), h('strong', { class: 'mono' }, usd(budget.committedUsd))),
       h('div', {}, h('span', {}, 'Held for in-flight calls'), h('strong', { class: 'mono' }, usd(budget.reservedUsd))),
       h('div', {}, h('span', {}, 'Rate card'), h('span', { class: 'mono' }, budget.rateCardVersion))),
-    h('p', { class: 'note' }, 'The estimate is not an invoice. It is tokens reported by the provider priced on the rate card above. ', h('a', { class: 'link', href: '#plans' }, 'Raise the cap →')));
+    h('p', { class: 'note' }, state.llmMode === 'openai'
+      ? 'The estimate is not an invoice. It prices usage reported in OpenAI responses that passed through MAIAM. '
+      : 'No provider account is connected. These figures come from MAIAM’s local simulator and are not a provider invoice. ', h('a', { class: 'link', href: '#plans' }, 'Raise the cap →')));
 
   $('spend-agents').replaceChildren(h('div', { class: 'agent-spend' }, ...agentOrder(state.agents).map((a) => {
     const spent = a.budget.committedUsd + a.budget.reservedUsd;
@@ -505,7 +511,7 @@ let locked = false;
 
 function currentPage() {
   const page = location.hash.slice(1);
-  return pages.includes(page) ? page : 'overview';
+  return pages.includes(page) ? page : 'access';
 }
 
 function showPage() {

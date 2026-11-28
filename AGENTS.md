@@ -43,7 +43,7 @@
 ## Design system
 
 - Build an interactive control surface, not a generic metric dashboard. The primary view must help a user understand owner, agent, authority, current decision, evidence, and spend.
-- Current palette (approved by the founders): paper #f5f1ee surfaces, ink #141218 text, one violet accent #6b3fd4, with teal = allowed, amber = needs approval, red = blocked. Do not use gradients.
+- Current palette (approved by the founders): graphite #0b0b0e canvas with charcoal surfaces, soft ivory #f4f1f5 text, one violet accent #9b76ff, with teal = allowed, amber = needs approval, red = blocked. Do not use gradients.
 - Use the supplied polished black-cat sentinel asset sparingly as a premium brand companion. Do not substitute emoji, clip-art, or a simplified cartoon cat.
 - Today authority is expressed as tool risk (low / high / critical). L0–L4 access levels are a roadmap item; never imply that a visual badge grants authority.
 - Prefer explainable copy such as “blocked until owner approval” over vague AI language.
