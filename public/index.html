@@ -97,17 +97,28 @@
               <section class="card map-card">
                 <div class="card-head">
                   <h2>Owner → agents → tools</h2>
-                  <div class="legend">
-                    <span><i class="sw allow"></i>Allowed</span>
-                    <span><i class="sw approval_required"></i>Needs approval</span>
-                    <span><i class="sw block"></i>Blocked</span>
-                    <span><i class="sw off"></i>Suspended</span>
+                  <div class="card-head-actions">
+                    <div class="legend">
+                      <span><i class="sw allow"></i>Allowed</span>
+                      <span><i class="sw approval_required"></i>Needs approval</span>
+                      <span><i class="sw block"></i>Blocked</span>
+                      <span><i class="sw off"></i>Suspended</span>
+                    </div>
+                    <button class="button accent small" id="add-agent" type="button">Add agent</button>
                   </div>
                 </div>
                 <div class="map-scroll" id="map-wrap"></div>
               </section>
               <section class="card inspector" aria-live="polite"><div id="inspector"></div></section>
             </div>
+            <section class="card getting-started">
+              <div class="card-head"><h2>How MAIAM works</h2><span class="hint">You stay in control; the agent only receives its MAIAM key.</span></div>
+              <div class="card-body setup-steps">
+                <div><span>01</span><strong>Create an agent</strong><p>Name it, choose the tools it needs, and set a small spend cap.</p></div>
+                <div><span>02</span><strong>Give it one MAIAM key</strong><p>Copy the key once into the agent app. MAIAM stores only a hash.</p></div>
+                <div><span>03</span><strong>MAIAM decides every action</strong><p>Allowed actions run. Sensitive actions wait for you. Everything else is blocked.</p></div>
+              </div>
+            </section>
           </section>
 
           <!-- Policies -->
@@ -196,6 +207,25 @@
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <dialog class="agent-dialog" id="agent-dialog" aria-labelledby="agent-dialog-title">
+      <form id="agent-form">
+        <div class="dialog-head"><div><span class="eyebrow">NEW IDENTITY</span><h2 id="agent-dialog-title">Add an agent</h2><p>Choose the smallest useful access. You can change tools or stop the agent at any time.</p></div><button class="icon-button" id="close-agent-dialog" type="button" aria-label="Close">Close</button></div>
+        <div class="dialog-fields">
+          <label>Agent name<input id="agent-name" maxlength="60" required placeholder="Customer support helper"></label>
+          <label>Agent ID <span class="field-note">Optional; created automatically if blank</span><input id="agent-id" maxlength="64" pattern="agent_[a-z0-9_]+" placeholder="agent_support_helper"></label>
+          <label>Framework<select id="agent-framework"><option value="custom">Custom app</option><option value="openai-agents-sdk">OpenAI Agents SDK</option><option value="langgraph">LangGraph</option><option value="mcp">MCP client</option></select></label>
+          <label>Spend cap (USD)<input id="agent-budget" type="number" min="0.001" max="100" step="0.001" value="0.02" required></label>
+        </div>
+        <fieldset><legend>What may this agent ask MAIAM to do?</legend><p class="hint">MAIAM still applies company policy to every selected tool.</p><div class="tool-choices" id="agent-tools"></div></fieldset>
+        <div class="dialog-actions"><button class="button ghost" id="cancel-agent" type="button">Cancel</button><button class="button accent" type="submit">Create agent</button></div>
+      </form>
+      <section id="agent-key-reveal" hidden aria-live="polite">
+        <div class="dialog-head"><div><span class="eyebrow">SAVE THIS NOW</span><h2>Agent key created</h2><p>Copy it into the agent app. For safety, MAIAM will not show this key again.</p></div></div>
+        <label class="key-field">MAIAM agent key<input id="created-agent-key" readonly></label>
+        <p class="key-agent" id="created-agent-summary"></p>
+        <div class="dialog-actions"><button class="button ghost" id="copy-agent-key" type="button">Copy key</button><button class="button accent" id="done-agent" type="button">Done</button></div>
+      </section>
+    </dialog>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

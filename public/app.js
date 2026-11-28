@@ -428,6 +428,74 @@ function renderAccess(state) {
   lastAccessSig = accessSignature(state);
 }
 
+/* ---------- agent registration ---------- */
+
+function safeAgentId(name) {
+  const stem = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 42) || 'new_agent';
+  return `agent_${stem}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function closeAgentDialog() {
+  $('agent-dialog').close();
+}
+
+function openAgentDialog() {
+  if (!latest) return;
+  const form = $('agent-form');
+  form.reset();
+  $('agent-budget').value = '0.02';
+  $('agent-tools').replaceChildren(...latest.tools.map((tool) => {
+    const id = `tool-choice-${tool.tool.replaceAll('.', '-')}`;
+    const input = h('input', { id, name: 'agent-tools', type: 'checkbox', value: tool.tool });
+    return h('label', { class: `tool-choice ${tool.risk}` }, input, h('span', {}, h('strong', {}, tool.tool), h('small', {}, tool.label)), h('em', {}, tool.risk));
+  }));
+  $('agent-key-reveal').hidden = true;
+  form.hidden = false;
+  $('agent-dialog').showModal();
+  $('agent-name').focus();
+}
+
+async function createAgent(event) {
+  event.preventDefault();
+  const button = event.submitter;
+  const displayName = $('agent-name').value.trim();
+  const tools = [...document.querySelectorAll('[name="agent-tools"]:checked')].map((input) => input.value);
+  if (!tools.length) return toast('Choose at least one tool for this agent.');
+
+  const body = {
+    agentId: $('agent-id').value.trim() || safeAgentId(displayName),
+    budgetUsd: Number($('agent-budget').value),
+    displayName,
+    framework: $('agent-framework').value,
+    tools
+  };
+  button.disabled = true;
+  try {
+    const { agent, apiKey } = await api('POST', '/api/agents', body);
+    $('created-agent-key').value = apiKey;
+    $('created-agent-summary').textContent = `${agent.displayName} can now ask MAIAM about ${agent.allowedTools.length} selected tool${agent.allowedTools.length === 1 ? '' : 's'}.`;
+    $('agent-form').hidden = true;
+    $('agent-key-reveal').hidden = false;
+    await refresh();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function copyAgentKey() {
+  const key = $('created-agent-key').value;
+  try {
+    await navigator.clipboard.writeText(key);
+    toast('Agent key copied. Store it in the agent app, not in source code.');
+  } catch {
+    $('created-agent-key').focus();
+    $('created-agent-key').select();
+    toast('Key selected. Copy it, then keep it out of source code.');
+  }
+}
+
 /* ---------- spend ---------- */
 
 function renderSpend(state) {
@@ -609,6 +677,12 @@ async function refresh() {
 }
 
 $('ledger-filter').addEventListener('change', () => latest && renderLedger(latest));
+$('add-agent').addEventListener('click', openAgentDialog);
+$('agent-form').addEventListener('submit', createAgent);
+$('cancel-agent').addEventListener('click', closeAgentDialog);
+$('close-agent-dialog').addEventListener('click', closeAgentDialog);
+$('copy-agent-key').addEventListener('click', copyAgentKey);
+$('done-agent').addEventListener('click', closeAgentDialog);
 window.addEventListener('hashchange', () => { showPage(); });
 
 if (new URLSearchParams(location.search).get('billing') === 'return') {
