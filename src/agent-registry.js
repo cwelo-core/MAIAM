@@ -28,12 +28,21 @@ const hashKey = (key) => createHash('sha256').update(key).digest('hex');
 export class AgentRegistry {
   #agents = new Map();
   #keyHashes = new Map(); // sha256(key) -> agentId; plaintext keys are never stored.
+  #persistence;
+
+  constructor({ agents = [], keyHashes = [], persistence = null } = {}) {
+    this.#persistence = persistence;
+    for (const agent of agents) this.#agents.set(agent.agentId, normalizeAgent(agent));
+    for (const [keyHash, agentId] of keyHashes) this.#keyHashes.set(keyHash, agentId);
+  }
 
   // Returns the plaintext key exactly once. Identity comes from this credential, never from a request body.
   issueKey(agentId) {
     if (!this.get(agentId)) throw new Error('Unknown agent identity.');
     const key = `mk_${agentId}_${randomBytes(24).toString('base64url')}`;
-    this.#keyHashes.set(hashKey(key), agentId);
+    const keyHash = hashKey(key);
+    this.#persistence?.saveKeyHash(keyHash, agentId);
+    this.#keyHashes.set(keyHash, agentId);
     return key;
   }
 
@@ -54,6 +63,7 @@ export class AgentRegistry {
       throw new Error(`Agent ${registeredAgent.agentId} is already registered.`);
     }
 
+    this.#persistence?.saveAgent(registeredAgent);
     this.#agents.set(registeredAgent.agentId, registeredAgent);
     return registeredAgent;
   }
@@ -96,6 +106,7 @@ export class AgentRegistry {
     }
 
     const updatedAgent = Object.freeze({ ...agent, status });
+    this.#persistence?.saveAgent(updatedAgent);
     this.#agents.set(agentId, updatedAgent);
     return updatedAgent;
   }

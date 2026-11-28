@@ -7,15 +7,15 @@
 | Phase | State |
 |---|---|
 | P0 integrate | README, `.gitignore`, `.env.example` done. CI not added yet |
-| P1 control plane | **Done.** D1–D8, D10, D11 fixed; 17 tests |
-| P2 persistence | Not started (in memory). Next: `node:sqlite` |
+| P1 control plane | **Done.** D1–D8, D10, D11 fixed; 17 baseline tests |
+| P2 persistence | **Done.** Built-in `node:sqlite`; agents (hashed keys only), decisions, ledger, and budget state survive restart; 18 tests |
 | P3 OpenAI + budget | **Done.** Responses API adapter, reserve-before-dispatch, labelled simulator without a key |
 | P4 Mollie | **Done (test mode).** Server-side status fetch; live keys refused. Real run needs `MOLLIE_TEST_API_KEY` |
 | P5 dashboard | **Done.** Real data only, gate, kill switch, ledger export |
 | P6 demo | **Done.** `npm run agent` walks the full story (see README) |
 | New | Sub-agent delegation (no privilege escalation) and a cascading kill switch |
 
-Next, in order: SQLite persistence → Claude adapter (same budget/ledger path) → MCP gateway mode → SSO.
+Next, in order: Claude adapter (same budget/ledger path) → Register-agent form → CI → MCP gateway mode → SSO.
 
 The audit below is kept as the record of what was fixed.
 
