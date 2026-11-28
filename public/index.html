@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0b0e">
+    <title>MAIAM · IAM for AI</title>
+    <link rel="icon" href="/assets/maiam-sentinel.png">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body data-theme="sentinel-dark">
+    <button class="welcome" id="welcome" type="button" aria-label="Enter MAIAM, IAM for AI">
+      <span class="welcome-mark"><img src="/assets/maiam-sentinel.png" alt=""></span>
+      <span class="welcome-wordmark" aria-hidden="true">MAIAM</span>
+      <span class="welcome-tagline">IAM for AI</span>
+    </button>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <img src="/assets/maiam-sentinel.png" alt="" width="36" height="36">
+          <div><strong>MAIAM</strong><span>IAM for AI</span></div>
+        </div>
+        <nav aria-label="Pages">
+          <span class="nav-label">Control</span>
+          <a href="#access" data-nav="access"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/></svg>Access map</a>
+          <a href="#approvals" data-nav="approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>Approvals <b class="nav-badge" id="nav-pending" hidden></b></a>
+          <span class="nav-label">Evidence</span>
+          <a href="#spend" data-nav="spend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Spend</a>
+          <a href="#ledger" data-nav="ledger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/></svg>Audit log</a>
+          <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a>
+          <span class="nav-label">Workspace</span>
+          <a href="#plans" data-nav="plans"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Plans</a>
+        </nav>
+        <div class="side-foot" id="side-foot"></div>
+      </aside>
+
+      <div class="main">
+        <header class="topbar">
+          <div class="crumbs">Workspace <i>/</i> <b id="crumb">Overview</b></div>
+          <div class="pills" id="pills"></div>
+        </header>
+
+        <main>
+          <section class="card locked" id="locked" hidden>
+            <img src="/assets/maiam-sentinel.png" alt="" width="72" height="72">
+            <div>
+              <h1>Owner sign-in needed</h1>
+              <p>Only the workspace owner can open this dashboard and approve actions. Agents never can.</p>
+              <ol>
+                <li>Look at the terminal running <code>npm start</code>.</li>
+                <li>Open the line that starts with <code>Owner sign-in</code>.</li>
+                <li>Come back to this page.</li>
+              </ol>
+            </div>
+          </section>
+
+          <!-- Overview -->
+          <section class="page" data-page="overview" hidden>
+            <header class="page-head"><span class="eyebrow">LIVE CONTROL PLANE</span><h1>Overview</h1><p>Every agent action is decided by the server before it runs.</p></header>
+            <div class="stats" id="stats"></div>
+            <div class="cols">
+              <div class="stack">
+                <section class="card">
+                  <div class="card-head"><h2>Needs you</h2><span class="hint">Approve covers this exact request, once.</span></div>
+                  <div class="card-body"><div id="ov-gate" class="gate"></div></div>
+                </section>
+                <section class="card">
+                  <div class="card-head"><h2>Recent activity</h2><a class="link" href="#ledger">Audit log</a></div>
+                  <div class="card-body flush"><ol class="timeline" id="ov-activity"></ol></div>
+                </section>
+              </div>
+              <div class="stack">
+                <section class="card">
+                  <div class="card-head"><h2>Demo progress</h2><span class="tag" id="journey-count"></span></div>
+                  <div class="card-body"><ol class="journey" id="journey"></ol></div>
+                </section>
+                <section class="card">
+                  <div class="card-head"><h2>How a request is decided</h2></div>
+                  <div class="card-body">
+                    <ol class="steps">
+                      <li><b>1</b><div><strong>Identity</strong><span>The agent's key says who it is, never the request body.</span></div></li>
+                      <li><b>2</b><div><strong>Policy</strong><span>Risk comes from the server: low runs, high waits for you, critical never runs.</span></div></li>
+                      <li><b>3</b><div><strong>Budget</strong><span>Worst-case cost is held before the model call, then settled.</span></div></li>
+                      <li><b>4</b><div><strong>Audit log</strong><span>Each step joins a hash-linked chain you can verify and export.</span></div></li>
+                    </ol>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </section>
+
+          <!-- Access map -->
+          <section class="page" data-page="access" hidden>
+            <header class="page-head"><span class="eyebrow">AUTHORITY GRAPH</span><h1>Access map</h1><p>Who can act, with which tools, and what MAIAM will enforce. Select an agent or tool to inspect its real authority.</p></header>
+            <div class="access-grid">
+              <section class="card map-card">
+                <div class="card-head">
+                  <h2>Owner → agents → tools</h2>
+                  <div class="legend">
+                    <span><i class="sw allow"></i>Allowed</span>
+                    <span><i class="sw approval_required"></i>Needs approval</span>
+                    <span><i class="sw block"></i>Blocked</span>
+                    <span><i class="sw off"></i>Suspended</span>
+                  </div>
+                </div>
+                <div class="map-scroll" id="map-wrap"></div>
+              </section>
+              <section class="card inspector" aria-live="polite"><div id="inspector"></div></section>
+            </div>
+          </section>
+
+          <!-- Approvals -->
+          <section class="page" data-page="approvals" hidden>
+            <header class="page-head"><span class="eyebrow">HUMAN DECISION GATE</span><h1>Approvals</h1><p>High-risk actions stop here. Approval covers these exact arguments, once, for five minutes.</p></header>
+            <section class="card"><div class="card-body"><div id="gate" class="gate"></div></div></section>
+            <section class="card">
+              <div class="card-head"><h2>Every decision</h2></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Time</th><th>Agent</th><th>Tool</th><th>Risk</th><th>Decision</th><th>Outcome</th></tr></thead>
+                  <tbody id="feed"></tbody>
+                </table>
+              </div>
+            </section>
+          </section>
+
+          <!-- Spend -->
+          <section class="page" data-page="spend" hidden>
+            <header class="page-head"><span class="eyebrow">COST BOUNDARY</span><h1>Spend</h1><p>Usage MAIAM sees and its own estimate, side by side and never mixed.</p></header>
+            <div class="cols even">
+              <section class="card">
+                <div class="card-head"><h2>Workspace budget</h2><span class="tag" id="plan-tag"></span></div>
+                <div class="card-body" id="spend-summary"></div>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2>By agent</h2></div>
+                <div class="card-body" id="spend-agents"></div>
+              </section>
+            </div>
+          </section>
+
+          <!-- Audit log -->
+          <section class="page" data-page="ledger" hidden>
+            <header class="page-head"><span class="eyebrow">EVIDENCE STREAM</span><h1>Audit log</h1><p>Each event carries the hash of the one before it. Edit a past event and verification fails.</p></header>
+            <section class="card">
+              <div class="card-head">
+                <div class="banner" id="ledger-banner"></div>
+                <div class="head-actions">
+                  <label class="select"><span class="sr">Filter by agent</span><select id="ledger-filter"><option value="">All agents</option></select></label>
+                  <a class="button ghost" href="/api/audit/export" download="maiam-ledger.json">Export JSON</a>
+                </div>
+              </div>
+              <div class="card-body flush"><ol class="timeline big" id="ledger"></ol></div>
+            </section>
+          </section>
+
+          <!-- Plans -->
+          <section class="page" data-page="plans" hidden>
+            <header class="page-head"><span class="eyebrow">WORKSPACE HEADROOM</span><h1>Plans</h1><p>Everything that protects you is in every plan. You pay for headroom.</p></header>
+            <div class="plans" id="plans"></div>
+            <section class="card">
+              <div class="card-head"><h2>Included in every plan</h2></div>
+              <div class="card-body"><div class="features" id="features"></div></div>
+            </section>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

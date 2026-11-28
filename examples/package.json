@@ -1,0 +1,6 @@
+{
+  "name": "maiam-framework-examples",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" }
+}
