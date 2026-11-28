@@ -19,7 +19,7 @@
 ```bash
 npm start                 # prints an owner sign-in link; open it (PORT=4317 npm start to change port)
 npm run agent             # in a second terminal: the demo agent, press Enter per step
-npm test                  # 18 tests that prove the security claims
+npm test                  # security and integration tests
 ```
 
 If you changed the port, run the agent with `MAIAM_URL=http://localhost:4317 npm run agent`.
@@ -54,6 +54,29 @@ Optional `.env` (see `.env.example`, values never committed):
 - **Real:** identity keys (stored hashed), the policy engine, approval binding (SHA-256 action digest, single use, 5-minute expiry), budget reservation and reconciliation, sub-agent delegation with no privilege escalation, the cascading kill switch, the hash-linked ledger, the OpenAI Responses adapter, and Mollie test-mode verification.
 - **Simulated and labelled:** the email/CRM/refund tool adapters, and the model when no OpenAI key is set.
 - **Not built yet:** the second-provider adapter and real SSO (a local owner session stands in). See [PLAN.md](PLAN.md).
+
+## Cross-framework authority demo
+
+This is the sharpest hackathon proof: MAIAM, not either framework, applies the same company refund rule. Two small adapters are included without adding application dependencies:
+
+- `examples/openai-agents-function-tool.mjs` is the execute-handler adapter for an OpenAI Agents SDK function tool.
+- `examples/plain_python_refund_tool.py` is a standard-library Python tool adapter (usable from a custom agent or LangGraph-style tool).
+
+Both call `POST /api/v1/actions`; only an explicit server `allow` can call `/execute`. If MAIAM is unavailable, returns malformed data, blocks, or still needs approval, the wrapper refuses to run. An approved action is fetched again and must be explicitly executable before it runs.
+
+For the full local sequence, start MAIAM with an owner token you choose, open the printed owner link in the dashboard, then run the demo from a second terminal. It creates short-lived demo agents, keeps their keys only in process memory, replaces the local demo policy after the explicit confirmation flag, and pauses for the human approvals.
+
+```powershell
+$env:MAIAM_OWNER_TOKEN = "choose-a-local-demo-token"
+npm.cmd start
+
+# Second terminal, with the same owner token:
+$env:MAIAM_OWNER_TOKEN = "choose-a-local-demo-token"
+$env:MAIAM_DEMO_ALLOW_POLICY_REPLACE = "1"
+npm.cmd run cross-framework-demo
+```
+
+It demonstrates EUR 60 executing from both adapters, EUR 250 waiting for owner approval in both, EUR 5,000 blocking in both, and a budget cap stopping a model request before provider dispatch. The audit ledger records the server-resolved `framework` for every agent event. Python 3 is needed for the Python half; no OpenAI model request or paid call is made.
 
 ## Team workflow
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 const agentIdPattern = /^agent_[a-z0-9_]+$/;
+const frameworkPattern = /^[a-z][a-z0-9_-]{0,63}$/;
 
 function normalizeAgent(agent) {
   if (!agentIdPattern.test(agent.agentId)) {
@@ -11,10 +12,16 @@ function normalizeAgent(agent) {
     throw new Error('Agents require a display name and accountable owner.');
   }
 
+  const framework = agent.framework ?? 'custom';
+  if (typeof framework !== 'string' || !frameworkPattern.test(framework)) {
+    throw new Error('framework must be a short lowercase identifier.');
+  }
+
   return Object.freeze({
     agentId: agent.agentId,
     allowedTools: Object.freeze([...(agent.allowedTools ?? [])]),
     displayName: agent.displayName.trim(),
+    framework,
     model: agent.model ?? 'unconfigured',
     ownerId: agent.ownerId.trim(),
     parentId: agent.parentId ?? null,
