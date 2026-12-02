@@ -233,3 +233,36 @@ This is the operational handoff for people and coding agents. Append a dated ent
 - **Process.** One high item: a large uncommitted tree on a docs branch. Full list with locations and fixes in `AUDIT-2026-12-02.md`.
 - **Docs.** Corrected two claims in the entry above. Updated `NEXT-CHAT.md` (with the build prompt), `LESSONS.md`, `PLAN.md` and `TEST-GUIDE.md`.
 - **Next.** Owner decisions in `AUDIT-2026-12-02.md` section 9, then the fix slice in `NEXT-CHAT.md`.
+
+## 2026-12-02 — A1: refuse writes that come from another page
+
+- **Scope.** Audit finding A1 (medium, security). A page served from another local port shares this server's "site", so `SameSite=Strict` did not stop it from sending the owner's cookie on a body-less POST such as Disconnect or Sync.
+- **Change.** `src/server.js`: every request that is not GET or HEAD is refused with 403 when it carries an `Origin` that is not this server's own origin, or a `Sec-Fetch-Site` other than `same-origin` or `none`. Requests with neither header (agents, curl, the Mollie webhook, tests) still work. `test/server.test.js`: one new test, plus a `headers` option on the test helper `call`.
+- **Test first.** The new test failed before the fix: Disconnect sent with `Origin: http://127.0.0.1:1` returned 200. After the fix it covers seven foreign-origin variants (other local port, other host, `null`, same-site, cross-site, form body) against eight write routes, checks the refused calls changed nothing, and confirms reads, matching-origin writes and header-less writes still work.
+- **Verification.** `npm test`: 64 of 64 passed. `npm run test:ui`: 12 of 12 passed. `npm run check:encoding`: clean.
+- **Not verified.** A real cross-port browser page was not tried; the test simulates the headers a browser sends. No independent review yet; this touches write authorization, so review it with P0-D.
+- **Next.** C1: the Connections audit fixes and P0-C.
+
+## 2026-12-02 — C1: Connections audit fixes and P0-C (card and consent)
+
+- **Scope.** Audit findings A2 (wording only), A3, A4, A5, A6, A7, A8, A9, A10, A11 (partly), A12, A13, plus plan item P0-C.
+- **Decisions applied.** No token shows **Available** with the reason "No token on the server" (A6). The preview keeps its 1,000-account limit and Connections gains a seventh check (A4).
+- **Logic (`public/connections.js`).**
+  - A3: a failed reconnect on scope or workspace now shows Needs configuration, checked before the disconnected case.
+  - A7: a missing scope or wrong workspace counts as "Slack accepts the token: Passed", because `auth.test` succeeds first.
+  - A8: `SLACK_TOKEN_REQUIRED` has its own message (spaces or line breaks), is a Needs-configuration state, and fails the token check.
+  - A9: every reason that applies is shown (`reasons[]`), not just the first.
+  - A4: a seventh check, "Accounts within the preview limit (N of 1,000)". A unit test keeps the page limit equal to `MAX_SAVED_ACCOUNTS`, which is now exported from `src/workforce-preview.js`.
+  - A2: fix texts end with "restart, then select Sync members", and a line above the checks says they describe the last read.
+  - P0-C data: workspace subtitle, read and write chips, a failure flag, the button (**Retest** for Invalid credentials, **Review Slack checks** for Connected, **Connect Slack** otherwise) and `needsAttention`.
+- **Screen (`public/app.js`, `index.html`, `styles.css`).** Card with subtitle, chips (a "⚠" read chip on failure), failure border, Reason block and Retest. A **What MAIAM does with Slack** panel with a permission list that shows Granted or Missing from the real read. A warning dot on the Connections nav item, refreshed at most every 15 s from any page. A12: the connector grid sits inside a labelled section with a hidden heading. A11: one `STALE_HOURS`, and `SLACK_SYNC_FAILED` reused.
+- **Tests first.** `test/connections.test.js` was rewritten first and failed on the missing exports; 19 tests now pass. UI: 7 of 7 checks, no-token Available, consent badges, failure border and chips, Retest from the keyboard, nav dot on Overview, and a keyboard-only path to the setup panel (A13).
+- **Verification.** `npm test`: 73 of 73 passed. `npm run test:ui`: 13 of 13 passed. `npm run check:encoding`: clean. Checked in the browser against the sample workspace in its rejected-token state (screenshot reviewed).
+- **Test mistakes fixed along the way.** One UI test expected the workspace ID in the subtitle, but the subtitle shows the name. Another matched the Connections link by exact name, which now includes "A connection needs attention" while the dot shows; that is intended for screen readers.
+- **Not done, on purpose.**
+  - A2 full fix: the server does not store a hash of the token with each read, so the page cannot say "this result came from a previous token". Only the wording is fixed.
+  - A11: `server.js` keeps its own 24-hour constant, and the members card still repeats the stale and email notes in its own words.
+  - A5: no Manage or Disconnect buttons on the card.
+  - A10: Retest is a re-sync, which Corma's public screenshots do not show (they show Reconnect).
+- **Not verified.** Live Slack, a screen reader, the nav dot in a narrow window (the sidebar is hidden there), and visual comparison with Corma beyond the card. No independent review yet.
+- **Next.** Your live Slack test (steps in `NEXT-CHAT.md`), then P0-A.

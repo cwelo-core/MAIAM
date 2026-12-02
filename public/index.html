@@ -22,7 +22,7 @@
         </div>
         <nav aria-label="Pages">
           <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a>
-          <a href="#connections" data-nav="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>Connections</a>
+          <a href="#connections" data-nav="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>Connections <b class="nav-badge alert" id="nav-connections-warn" role="img" aria-label="A connection needs attention" hidden>!</b></a>
           <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.3 7l7.4 4M8.3 17l7.4-4"/></svg>Workflows<em>Soon</em></span>
 
           <span class="nav-label">Resources</span>
@@ -73,7 +73,23 @@
 
           <section class="page" data-page="connections" hidden>
             <header class="page-head"><h1>Connections</h1><p>See what an app connection can read and when its data was last refreshed.</p></header>
-            <div class="connector-grid" id="connector-cards" aria-label="Connectors"></div>
+            <section aria-labelledby="connectors-title">
+              <h2 class="sr" id="connectors-title">Connectors</h2>
+              <div class="connector-grid" id="connector-cards"></div>
+            </section>
+            <section class="card" id="slack-consent" aria-labelledby="slack-consent-title">
+              <div class="card-head">
+                <div><h2 id="slack-consent-title">What MAIAM does with Slack</h2><p class="hint">Read this before you connect. Nothing here asks for a token.</p></div>
+              </div>
+              <div class="card-body stack">
+                <ul class="consent-points">
+                  <li><b>It reads.</b> Member names, whether each account is active or deactivated, account type and workspace role, and email addresses when you allow them.</li>
+                  <li><b>It never writes.</b> MAIAM cannot change, deactivate or message anyone in Slack. Both permissions below are read-only.</li>
+                  <li><b>It needs two permissions.</b> Each one shows Granted once Slack confirms it on a real read.</li>
+                </ul>
+                <ul class="checks" id="consent-scopes" aria-label="Slack permissions"></ul>
+              </div>
+            </section>
             <section class="card" id="connect-slack" aria-labelledby="connect-slack-title">
               <div class="card-head">
                 <div><h2 id="connect-slack-title" tabindex="-1">Connect Slack</h2><p class="hint">Read only. MAIAM lists members and never changes Slack.</p></div>
@@ -87,6 +103,7 @@
                   <li>Copy the Bot User OAuth Token. On the machine that runs MAIAM, set it as <code>MAIAM_SLACK_TOKEN</code> in PowerShell and restart the server. Never paste it into chat or into this page.</li>
                   <li>Select Sync members below. The checks update from the real read.</li>
                 </ol>
+                <p class="hint" id="slack-checks-basis"></p>
                 <ul class="checks" id="slack-checks" aria-label="Slack setup checks"></ul>
               </div>
             </section>

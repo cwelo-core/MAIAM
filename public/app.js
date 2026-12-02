@@ -1,5 +1,5 @@
 // Presentation only. Every decision shown here was made and enforced by the server.
-import { checkSummary, connectorCatalog, slackChecks, slackErrors } from './connections.js';
+import { checkSummary, connectorCatalog, needsAttention, slackChecks, slackErrors, STALE_HOURS } from './connections.js';
 
 const $ = (id) => document.getElementById(id);
 const usd = (value) => `$${value.toFixed(value < 1 ? 4 : 2)}`;
@@ -824,8 +824,6 @@ const slackAccountType = {
   guest: 'Guest (channel scope unknown)', bot: 'Bot', external: 'External', profile_only: 'Profile only'
 };
 const slackWorkspaceRole = { member: 'Member', admin: 'Admin', owner: 'Owner', primary_owner: 'Primary owner' };
-const slackSnapshotMaxAgeHours = 24;
-
 function slackSnapshotDetails(snapshot, error) {
   const accountsWithEmail = snapshot.accounts.filter((account) => account.email).length;
   const observedAt = new Date(snapshot.observedAt ?? NaN);
@@ -852,7 +850,7 @@ function slackSnapshotDetails(snapshot, error) {
     unknown: 'Slack email permission could not be confirmed.'
   }[snapshot.emailVisibility];
   const notes = [emailNote];
-  if (hours >= slackSnapshotMaxAgeHours) notes.push('The last complete snapshot is at least 24 hours old. Sync for current data.');
+  if (hours >= STALE_HOURS) notes.push(`The last complete snapshot is at least ${STALE_HOURS} hours old. Sync for current data.`);
   if (!Number.isFinite(age)) notes.push('The observation date is unavailable. Sync for current data.');
   if (error) notes.push('Showing the previous complete observation. Complete a fresh sync before using it for a preview.');
   return [
@@ -884,26 +882,72 @@ const checkLabels = {
   unknown: ['neutral', 'Could not confirm'], waiting: ['neutral', 'Not checked yet']
 };
 
+// Retest runs the same read as Sync members. The other buttons take the owner to the setup checks.
+async function runCardAction(kind) {
+  if (kind === 'retest') {
+    await runSlackAction('sync', 'Reading Slack members…');
+    document.querySelector('[data-connector="slack"]')?.focus(); // the card was redrawn; keep keyboard users on it
+    return;
+  }
+  $('connect-slack').scrollIntoView({ block: 'start' });
+  $('connect-slack-title').focus();
+}
+
 function connectorCard(connector) {
   const collected = connector.lastCollected ?
     h('time', { datetime: connector.lastCollected, title: new Date(connector.lastCollected).toLocaleString() }, relativeAge(connector.lastCollected)) :
     'Not collected yet';
-  const slackAction = connector.id === 'slack' ? h('button', { class: 'button small' + (connector.state === 'Connected' ? ' ghost' : ''), type: 'button',
-    onclick: () => { $('connect-slack').scrollIntoView({ block: 'start' }); $('connect-slack-title').focus(); } },
-    connector.state === 'Connected' ? 'Review Slack checks' : 'Connect Slack') : null;
-  return h('article', { class: 'card connector-card', 'data-connector': connector.id },
-    h('div', { class: 'connector-top' }, h('h2', {}, connector.name), h('span', { class: `badge ${connectorTone[connector.state]}` }, connector.state)),
+  const button = ({ kind, label }, ghost) => h('button', { class: 'button small' + (ghost ? ' ghost' : ''), type: 'button', onclick: () => runCardAction(kind) }, label);
+  const readChip = h('span', connector.readWarning ?
+    { class: 'chip critical', title: 'The last read failed', 'aria-label': `Read problem: ${connector.readChip}` } : { class: 'chip plain' },
+  `${connector.readWarning ? '⚠ ' : ''}${connector.readChip}`);
+  return h('article', { class: 'card connector-card' + (connector.failing ? ' failing' : ''), 'data-connector': connector.id, 'data-state': connector.state, tabindex: '-1' },
+    h('div', { class: 'connector-top' },
+      h('div', {}, h('h2', {}, connector.name), connector.subtitle ? h('small', { class: 'connector-sub' }, connector.subtitle) : null),
+      h('span', { class: `badge ${connectorTone[connector.state]}` }, connector.state)),
+    h('div', { class: 'connector-chips' }, readChip, h('span', { class: 'chip plain' }, connector.writeChip)),
     h('dl', { class: 'connector-facts' },
       h('div', {}, h('dt', {}, 'What MAIAM can read'), h('dd', {}, connector.reads.map((line) => h('span', {}, line)))),
       h('div', {}, h('dt', {}, 'What MAIAM can change'), h('dd', {}, connector.writes)),
       h('div', {}, h('dt', {}, 'Last data collected'), h('dd', {}, collected))),
-    connector.reason ? h('p', { class: 'connector-reason' }, connector.reason) : null,
-    slackAction);
+    connector.reasons.length ? h('div', { class: 'connector-reason' },
+      h('b', {}, connector.reasons.length > 1 ? 'Reasons' : 'Reason'), connector.reasons.map((reason) => h('p', {}, reason))) : null,
+    connector.action ? h('div', { class: 'connector-actions' },
+      button(connector.action, connector.action.kind === 'review'), connector.secondary ? button(connector.secondary, true) : null) : null);
+}
+
+const scopeLabels = {
+  pass: ['allow', 'Granted'], fail: ['block', 'Missing'], warn: ['approval_required', 'Check this'],
+  unknown: ['neutral', 'Could not confirm'], waiting: ['neutral', 'Not checked yet']
+};
+const scopePurpose = {
+  'scope-members': 'Lists workspace members with their status, account type and role.',
+  'scope-email': 'Shows each member’s email so accounts can be matched to people.'
+};
+
+const renderConnectorWarning = (state) => { $('nav-connections-warn').hidden = !needsAttention(connectorCatalog(state)); };
+let connectorWarningAt = 0;
+// The nav dot has to show on every page, so it reads the connection state itself, at most every 15 seconds.
+async function updateConnectorWarning() {
+  if (Date.now() - connectorWarningAt < 15_000) return;
+  connectorWarningAt = Date.now();
+  try { renderConnectorWarning(await api('GET', '/api/workforce/slack')); } catch { /* optional hint; the pages show real errors */ }
 }
 
 function renderConnectors(state) {
   $('connector-cards').replaceChildren(...connectorCatalog(state).map(connectorCard));
+  renderConnectorWarning(state);
+  connectorWarningAt = Date.now();
   const checks = slackChecks(state);
+  $('slack-checks-basis').textContent = state.snapshot ?
+    `These checks describe the read from ${relativeAge(state.snapshot.observedAt)}. After you change the token, restart the server and select Sync members.` :
+    'These checks update after the first member read.';
+  $('consent-scopes').replaceChildren(...['scope-members', 'scope-email'].map((id) => {
+    const scope = checks.find((check) => check.id === id);
+    const [tone, label] = scopeLabels[scope.status];
+    return h('li', { class: `check ${scope.status}`, 'data-scope': id },
+      h('span', { class: `badge ${tone}` }, label), h('strong', {}, scope.title.replace('Permission ', '')), h('small', {}, scopePurpose[id]));
+  }));
   $('connect-slack-summary').textContent = checkSummary(checks);
   $('slack-checks').replaceChildren(...checks.map((check) => {
     const [tone, label] = checkLabels[check.status];
@@ -931,7 +975,7 @@ function renderSlack(state) {
   $('slack-reconnect-button').disabled = !state.configured || state.syncing;
   $('slack-workspace-id').disabled = !state.configured || state.syncing;
   $('slack-status').textContent = state.syncing ? 'Reading Slack members…' : state.error ?
-    (slackErrors[state.error] ?? 'The member list could not be read. Try again.') :
+    (slackErrors[state.error] ?? slackErrors.SLACK_SYNC_FAILED) :
     state.disconnected ? 'Slack workspace disconnected.' :
     state.configured ? (snapshot ? 'Complete member read' : 'Ready for the first member read') :
       'Add a Slack test token to the local server to enable sync.';
@@ -1043,7 +1087,7 @@ function slackFreshness(slack) {
   }
   if (slack.error) return { tone: 'bad', label: 'Needs attention', note: 'The last sync failed. Showing the previous complete read.' };
   const hours = (Date.now() - Date.parse(snapshot.observedAt)) / 3_600_000;
-  if (!(hours < slackSnapshotMaxAgeHours)) return { tone: 'warn', label: 'Stale', note: 'The last complete read is 24 hours old or older.' };
+  if (!(hours < STALE_HOURS)) return { tone: 'warn', label: 'Stale', note: `The last complete read is ${STALE_HOURS} hours old or older.` };
   return { tone: 'ok', label: 'Connected', note: 'The last complete read is fresh.' };
 }
 
@@ -1193,6 +1237,7 @@ async function refresh() {
     renderLedger(latest);
     renderPlans(latest);
     renderOverviewAgents(latest);
+    updateConnectorWarning();
   } catch (error) {
     if (error.message.includes('Owner session')) {
       if (!locked) { locked = true; showPage(); }

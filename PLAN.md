@@ -40,9 +40,22 @@ The first proof is a single leaver case. Read one SaaS workspace, confirm an acc
 
 **Audit (2026-12-02).** `AUDIT-2026-12-02.md` re-ran all gates (63 and 12 pass, encoding clean). It found no critical defects and six medium ones (POST origin check, token-bound state, disconnected plus error state, preview account limit, Corma card anatomy, no-token state mapping). The next slice fixes them before the live Slack test (see `NEXT-CHAT.md`).
 
+**Owner decisions (2026-12-02).** No Slack token shows Available with the reason "No token on the server" (finding 6). The identity preview keeps its 1,000-account limit, and Connect Slack gains a seventh check, "Accounts within preview limit (N of 1,000)" (finding 4). The first live Slack test uses the server token, not OAuth. Work is committed on `feat/workforce-connections` (`3abccd5`, `a3dea35`) and pushed to the private GitHub repo (finding 17).
+
 ### Next implementation slices
 
-0. **Replica track (decided 2026-12-01).** The end goal is a Corma replica or better, built one page at a time with Slack as the only connector for now. Shell, workforce Overview, a real-click UI suite (`npm run test:ui`), scheduled Slack re-sync (off by default) and `LESSONS.md` are done. Next pages: Users and Groups with the person profile, Applications, Provisioning, Reviews, Workflows, then Settings with Admins (which also delivers sign-in and roles from item 1).
+**Direction (decided 2026-12-02, replaces the replica track).** Copy Corma's operator patterns, not its breadth, and win on proof, roles and agent governance. Applications inventory, Corma-style spend, the workflow canvas, bundles and Slack-native requests are dropped from the near-term plan. Order, one slice at a time with the full loop:
+
+1. **Audit finding 1 (A1). Done 2026-12-02.** Writes whose `Origin` or `Sec-Fetch-Site` is not this server are refused with 403. See `BUILD_LOG.md`.
+2. **P0-C · Connection card and consent panel. Built 2026-12-02 (C1), fixture-tested; A2's token binding is not built.** Findings 2, 3, 5, 6, 7, 8, 9, 10 and the seventh check (finding 4). Workspace subtitle, read/write chips, failure border, last check and one plain reason (raw error only behind "details"), **Retest** (re-sync) plus reconnect guidance on Invalid credentials, a consent panel stating what MAIAM reads and never writes. Corma already shows reads and writes before connecting; MAIAM's difference is confirming each scope was granted (`CormaResearch/EVIDENCE-BRIEF.md`).
+3. **Chapter 1 Part 4 · Live Slack test** by the owner (steps in `NEXT-CHAT.md`).
+4. **P0-A · Offboarding board.** Steps with status Pending / Running / Done / Failed / Verified, reason and last-check time; **Retry step** and **I did this manually**; counts for Upcoming, Ongoing, Needs attention, Verified. Unreadable means Unverified.
+5. **P0-B · Unmatched-accounts queue.** Count chip, filters, bulk match of unique exact-email suggestions with a preview, empty state with the last read time.
+6. **P0-D · Sign-in and roles** (Chapter 4 Part 2, item 1 below): owner, reviewer, viewer, auditor; permissions page; disabled-with-reason buttons.
+
+Every new write records the acting user from slice 1 on. Detailed acceptance criteria: `CormaResearch/MAIAM-BUILD-PROMPT.md`. Evidence: `CormaResearch/EVIDENCE-BRIEF.md`.
+
+0. **Replica track (decided 2026-12-01, superseded 2026-12-02).** Shell, workforce Overview, a real-click UI suite (`npm run test:ui`), scheduled Slack re-sync (off by default) and `LESSONS.md` are done. The remaining replica pages are replaced by the order above.
 1. **Chapter 4 Part 2 · Authenticate and authorize.** Define the sign-in integration and derive workspace membership and roles on the server. Test positive and denied actions for each role against the separate workforce stores.
 2. **Chapter 1 Part 4 · Live Slack sandbox.** When authorized, verify read scopes, account shapes and exact-account readback in a test workspace. Retain fixture and live results separately.
 3. **Chapter 4 · Pilot controls.** After the storage boundary, add authenticated workspace membership and roles, protected credentials and workspace-bound OAuth. Test retention and restore before using customer data.

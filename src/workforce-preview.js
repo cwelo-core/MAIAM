@@ -31,7 +31,7 @@ function address(value, path) {
 }
 
 const departmentKey = (text) => text.toLowerCase().replace(/\s+/g, ' ');
-const MAX_SAVED_ACCOUNTS = 1_000;
+export const MAX_SAVED_ACCOUNTS = 1_000;
 // Accounts that may be matched to a person: active, or with no status reported. Used for suggestions and conflicts alike.
 const eligibleStatuses = ['active', 'unknown'];
 const MAX_VISIBLE_CANDIDATES = 10;

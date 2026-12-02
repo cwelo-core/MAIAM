@@ -184,7 +184,8 @@ test('with no Slack read the Overview shows a dash, never a zero', () => withApp
 }));
 
 const connectionsPage = async (page) => {
-  await page.locator('nav').getByRole('link', { name: 'Connections', exact: true }).click();
+  // The link's name gains "A connection needs attention" while the warning dot shows, so match the start.
+  await page.locator('nav').getByRole('link', { name: /^Connections/ }).click();
   await onPage(page, 'Connections');
   await page.waitForFunction(() => document.querySelectorAll('.connector-card').length === 5);
 };
@@ -202,7 +203,11 @@ test('Connections shows every tool with Corma states, and the Slack checks follo
   // The sample read is three days old, so the card says so before any sync.
   await card(page, 'slack').locator('.connector-reason', { hasText: '24 hours old' }).waitFor();
   await check(page, 'workspace').filter({ hasText: 'TDEMO' }).waitFor();
-  await page.locator('#connect-slack-summary', { hasText: '6 of 6 checks passed' }).waitFor();
+  await page.locator('#connect-slack-summary', { hasText: '7 of 7 checks passed' }).waitFor();
+  await check(page, 'preview-limit').locator('.badge', { hasText: 'Passed' }).waitFor();
+  await page.locator('#consent-scopes [data-scope="scope-email"] .badge', { hasText: 'Granted' }).waitFor();
+  assert.equal(await card(page, 'slack').getAttribute('class').then((c) => c.includes('failing')), false, 'a healthy card has no failure border');
+  assert.equal(await page.locator('#nav-connections-warn').isVisible(), false, 'no warning dot while nothing needs attention');
   await page.getByRole('button', { name: 'Sync members' }).click();
   await card(page, 'slack').locator('time', { hasText: 'Just now' }).waitFor();
   assert.equal(await card(page, 'slack').locator('.connector-reason').count(), 0, 'a fresh healthy read has no warning');
@@ -211,7 +216,7 @@ test('Connections shows every tool with Corma states, and the Slack checks follo
   await page.getByRole('button', { name: 'Disconnect workspace' }).click();
   await card(page, 'slack').locator('.badge', { hasText: /^Available$/ }).waitFor();
   await check(page, 'workspace').locator('.badge', { hasText: 'Not checked yet' }).waitFor();
-  await page.locator('#connect-slack-summary', { hasText: '1 of 6 checks passed' }).waitFor();
+  await page.locator('#connect-slack-summary', { hasText: '1 of 7 checks passed' }).waitFor();
 }));
 
 test('a Slack app without users:read.email is told exactly what to fix', () => withApp(async (page) => {
@@ -220,16 +225,19 @@ test('a Slack app without users:read.email is told exactly what to fix', () => w
   await check(page, 'scope-email').locator('.check-fix', { hasText: 'Add users:read.email' }).waitFor();
   await check(page, 'email-visible').locator('.badge', { hasText: 'Fix needed' }).waitFor();
   await check(page, 'scope-members').locator('.badge', { hasText: 'Passed' }).waitFor();
+  await page.locator('#consent-scopes [data-scope="scope-email"] .badge', { hasText: 'Missing' }).waitFor();
+  await page.locator('#consent-scopes [data-scope="scope-members"] .badge', { hasText: 'Granted' }).waitFor();
   await page.getByRole('button', { name: 'Sync members' }).click();
   await card(page, 'slack').locator('.connector-reason', { hasText: 'cannot read email addresses' }).waitFor();
   await card(page, 'slack').locator('dd', { hasText: 'not permitted' }).waitFor();
   await page.locator('#connect-slack-summary', { hasText: 'to fix' }).waitFor();
 }, { env: { MAIAM_DEMO_SLACK_SCOPES: 'users:read' } }));
 
-test('with no Slack token on the server the card says Needs configuration and never asks for a token on the page', () => withApp(async (page) => {
+test('with no Slack token on the server the card says Available and never asks for a token on the page', () => withApp(async (page) => {
   await connectionsPage(page);
-  await card(page, 'slack').locator('.badge', { hasText: /^Needs configuration$/ }).waitFor();
-  await card(page, 'slack').locator('.connector-reason', { hasText: 'MAIAM_SLACK_TOKEN' }).waitFor();
+  await card(page, 'slack').locator('.badge', { hasText: /^Available$/ }).waitFor();
+  await card(page, 'slack').locator('.connector-reason', { hasText: 'No token on the server' }).waitFor();
+  assert.equal(await page.locator('#nav-connections-warn').isVisible(), false, 'Available is not a warning');
   await check(page, 'token').locator('.badge', { hasText: 'Fix needed' }).waitFor();
   await check(page, 'token').locator('.check-fix', { hasText: 'Do not paste the token' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Sync members' }).isDisabled(), true);
@@ -246,5 +254,38 @@ test('a rejected Slack token shows Invalid credentials and keeps the last good r
   await card(page, 'slack').locator('.connector-reason', { hasText: 'rejected' }).waitFor();
   await check(page, 'accepted').locator('.check-fix', { hasText: 'Bot User OAuth Token' }).waitFor();
   await check(page, 'accepted').locator('.badge', { hasText: 'Fix needed' }).waitFor();
+  await check(page, 'accepted').locator('.check-fix', { hasText: 'Sync members' }).waitFor();
   await page.locator('#slack-accounts tbody tr', { hasText: 'Morgan Lee' }).waitFor();
+
+  // Failure anatomy: red border, a read chip that says it failed, workspace subtitle, Reason and a Retest button.
+  assert.match(await card(page, 'slack').getAttribute('class'), /failing/);
+  await card(page, 'slack').locator('.chip.critical', { hasText: 'reads' }).waitFor();
+  await card(page, 'slack').locator('.connector-sub', { hasText: 'Slack demo workspace' }).waitFor();
+  await card(page, 'slack').locator('.connector-reason b', { hasText: /^Reason$/ }).waitFor();
+  await card(page, 'slack').getByRole('button', { name: 'Review Slack checks' }).waitFor();
+
+  // The Connectors nav item warns on every page, not just this one.
+  await page.locator('#nav-connections-warn').waitFor({ state: 'visible' });
+  await page.locator('nav').getByRole('link', { name: 'Overview', exact: true }).click();
+  await onPage(page, 'Overview');
+  await page.locator('#nav-connections-warn').waitFor({ state: 'visible' });
+  await connectionsPage(page);
+
+  // Retest with the keyboard only: it runs the same read again, and focus stays on the redrawn card.
+  await card(page, 'slack').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Retest');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.dataset?.connector === 'slack');
+  await card(page, 'slack').locator('.badge', { hasText: /^Invalid credentials$/ }).waitFor();
 }, { env: { MAIAM_DEMO_AUTH_REJECTED: '1' }, allow: [502] }));
+
+test('the card button works from the keyboard alone and moves focus to the setup panel', () => withApp(async (page) => {
+  await connectionsPage(page);
+  await card(page, 'slack').locator('.badge', { hasText: /^Connected$/ }).waitFor();
+  await card(page, 'slack').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Review Slack checks');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.id === 'connect-slack-title');
+}));
