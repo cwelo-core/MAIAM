@@ -20,8 +20,8 @@ async function withMaiam(run, options = {}) {
   assert.equal((await fetch(`${base}/`)).headers.get('set-cookie'), null, 'loading the page never grants a session');
   assert.equal((await fetch(`${base}/login?token=guess`, { redirect: 'manual' })).status, 401);
   const ownerCookie = (await fetch(`${base}/login?token=test-owner-token`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
-  const call = async (method, path, { body, key, owner } = {}) => {
-    const headers = { 'content-type': 'application/json' };
+  const call = async (method, path, { body, key, owner, headers: extra } = {}) => {
+    const headers = { 'content-type': 'application/json', ...extra };
     if (key) headers.authorization = `Bearer ${key}`;
     if (owner) headers.cookie = ownerCookie;
     const response = await fetch(base + path, { body: body && JSON.stringify(body), headers, method });
@@ -1252,4 +1252,48 @@ test('background Slack refresh never makes the first connection, refreshes a con
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.equal(reads, settled, 'no reads after the workspace is disconnected');
   }, { slackReader, slackToken: 'fixture', slackSyncIntervalMs: 60 });
+});
+
+test('A1: state-changing requests from another page or with a form body are refused before anything changes', async () => {
+  const slackReader = async () => ({
+    connection: 'slack:T1', workspace: { id: 'T1', name: 'Test Slack' }, observedAt: new Date().toISOString(), emailVisibility: 'available',
+    accounts: [{ connection: 'slack:T1', id: 'U1', email: 'a@example.test', status: 'active', accountType: 'member', workspaceRole: 'member' }]
+  });
+  await withMaiam(async ({ owner, call, base }) => {
+    assert.equal((await owner('POST', '/api/workforce/slack/sync')).status, 200);
+    const sameOrigin = { origin: base };
+    const foreign = [
+      { origin: 'http://127.0.0.1:1' },                 // another local port is a different origin
+      { origin: 'http://localhost:1' },
+      { origin: 'https://example.test' },
+      { origin: 'null' },                               // sandboxed or redirected pages
+      { 'sec-fetch-site': 'same-site' },                // browser says it came from a sibling origin
+      { 'sec-fetch-site': 'cross-site' },
+      { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1:1' }
+    ];
+    const writes = [
+      ['POST', '/api/workforce/slack/disconnect'],
+      ['POST', '/api/workforce/slack/sync'],
+      ['POST', '/api/workforce/slack/reconnect'],
+      ['POST', '/api/workforce/slack/demo-removal'],
+      ['POST', '/api/workforce/preview'],
+      ['POST', '/api/workforce/tasks'],
+      ['POST', '/api/billing/sync'],
+      ['PUT', '/api/policy/rules']
+    ];
+    for (const headers of foreign) {
+      for (const [method, path] of writes) {
+        const response = await call(method, path, { owner: true, headers });
+        assert.equal(response.status, 403, `${method} ${path} with ${JSON.stringify(headers)} must be refused`);
+      }
+    }
+    assert.equal((await owner('GET', '/api/workforce/slack')).body.disconnected, false, 'a refused request changes nothing');
+
+    // Reads are not blocked, and the page's own requests (matching origin, same-origin fetch) still work.
+    assert.equal((await call('GET', '/api/workforce/slack', { owner: true, headers: { origin: 'https://example.test' } })).status, 200);
+    assert.equal((await call('POST', '/api/workforce/slack/sync', { owner: true, headers: { ...sameOrigin, 'sec-fetch-site': 'same-origin' } })).status, 200);
+    // Scripts and tools that send no Origin keep working (the agent API, curl, the demo agent).
+    assert.equal((await owner('POST', '/api/workforce/slack/sync')).status, 200);
+    assert.equal((await call('POST', '/api/workforce/slack/disconnect', { owner: true, headers: sameOrigin })).status, 200);
+  }, { slackReader, slackToken: 'fixture' });
 });

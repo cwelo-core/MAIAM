@@ -976,6 +976,16 @@ export function createMaiamServer({
       if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.host ?? '')) {
         throw new HttpError(421, 'Unexpected host.');
       }
+      // A1: a page on another local port shares our "site", so SameSite cookies do not stop it from posting here.
+      // Browsers always send Origin on cross-origin writes; refuse any write that does not come from this server's own origin.
+      // Scripts and tools that send no Origin (agents, curl, Mollie's webhook) are unaffected.
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        const { origin, 'sec-fetch-site': fetchSite } = request.headers;
+        if ((origin !== undefined && origin !== `http://${request.headers.host}`) ||
+            (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none')) {
+          throw new HttpError(403, 'Requests from another page are not allowed.');
+        }
+      }
       const { pathname, searchParams } = new URL(request.url, 'http://localhost');
 
       // ponytail: token-in-link login for the local demo; replace with SSO for multi-user.
