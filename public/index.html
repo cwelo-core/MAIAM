@@ -3,33 +3,50 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#0b0b0e">
-    <title>MAIAM · IAM for AI</title>
+    <meta name="theme-color" content="#fffdfb">
+    <title>MAIAM · Access governance</title>
     <link rel="icon" href="/assets/maiam-sentinel.png">
     <link rel="stylesheet" href="/styles.css">
   </head>
-  <body data-theme="sentinel-dark">
-    <button class="welcome" id="welcome" type="button" aria-label="Enter MAIAM, IAM for AI">
+  <body data-theme="console-light">
+    <button class="welcome" id="welcome" type="button" aria-label="Enter MAIAM">
       <span class="welcome-mark"><img src="/assets/maiam-sentinel.png" alt=""></span>
       <span class="welcome-wordmark" aria-hidden="true">MAIAM</span>
-      <span class="welcome-tagline">IAM for AI</span>
+      <span class="welcome-tagline">Identity and access</span>
     </button>
     <div class="shell">
       <aside class="sidebar">
         <div class="brand">
           <img src="/assets/maiam-sentinel.png" alt="" width="36" height="36">
-          <div><strong>MAIAM</strong><span>IAM for AI</span></div>
+          <div><strong>MAIAM</strong><span>Access governance</span></div>
         </div>
         <nav aria-label="Pages">
-          <span class="nav-label">Control</span>
+          <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a>
+          <a href="#connections" data-nav="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>Connections</a>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.3 7l7.4 4M8.3 17l7.4-4"/></svg>Workflows<em>Soon</em></span>
+
+          <span class="nav-label">Resources</span>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>Applications<em>Soon</em></span>
+          <a href="#workforce" data-nav="workforce"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5.2a3.5 3.5 0 0 1 0 5.6M18 14.3c1.8.8 3 2.5 3 4.7"/></svg>Identity preview</a>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/></svg>Users and Groups<em>Soon</em></span>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/></svg>Licenses<em>Soon</em></span>
+
+          <span class="nav-label">Manage</span>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12M12 6l6 6-6 6"/></svg>Provisioning<em>Soon</em></span>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/></svg>Security<em>Soon</em></span>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Tickets<em>Soon</em></span>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>Reviews<em>Soon</em></span>
+
+          <span class="nav-label">AI agents</span>
+          <a href="#agents" data-nav="agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V8M10 18V5M16 18v-7M22 18H2"/></svg>Agent overview</a>
           <a href="#access" data-nav="access"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/></svg>Access map</a>
           <a href="#approvals" data-nav="approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>Approvals <b class="nav-badge" id="nav-pending" hidden></b></a>
-          <span class="nav-label">Evidence</span>
           <a href="#spend" data-nav="spend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Spend</a>
           <a href="#ledger" data-nav="ledger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/></svg>Audit log</a>
-          <a href="#overview" data-nav="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a>
-          <span class="nav-label">Workspace</span>
+
+          <span class="nav-label">Settings</span>
           <a href="#plans" data-nav="plans"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Plans</a>
+          <span class="nav-soon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Admins and roles<em>Soon</em></span>
         </nav>
         <div class="side-foot" id="side-foot"></div>
       </aside>
@@ -54,9 +71,97 @@
             </div>
           </section>
 
-          <!-- Overview -->
+          <section class="page" data-page="connections" hidden>
+            <header class="page-head"><h1>Connections</h1><p>See what an app connection can read and when its data was last refreshed.</p></header>
+            <div class="connector-grid" id="connector-cards" aria-label="Connectors"></div>
+            <section class="card" id="connect-slack" aria-labelledby="connect-slack-title">
+              <div class="card-head">
+                <div><h2 id="connect-slack-title" tabindex="-1">Connect Slack</h2><p class="hint">Read only. MAIAM lists members and never changes Slack.</p></div>
+                <span class="hint" id="connect-slack-summary" role="status"></span>
+              </div>
+              <div class="card-body stack">
+                <ol class="setup-steps">
+                  <li>At <a class="link" href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer">api.slack.com/apps</a> choose Create New App, then From scratch. Name it and pick the workspace you want to read.</li>
+                  <li>Under OAuth &amp; Permissions, add the Bot Token Scopes <code>users:read</code> and <code>users:read.email</code>.</li>
+                  <li>Choose Install to Workspace and approve. If Slack asks for approval, a workspace owner or app manager has to give it.</li>
+                  <li>Copy the Bot User OAuth Token. On the machine that runs MAIAM, set it as <code>MAIAM_SLACK_TOKEN</code> in PowerShell and restart the server. Never paste it into chat or into this page.</li>
+                  <li>Select Sync members below. The checks update from the real read.</li>
+                </ol>
+                <ul class="checks" id="slack-checks" aria-label="Slack setup checks"></ul>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-head"><div><h2>Slack members</h2><p class="hint">Workspace members · read only</p></div><button class="button small" id="slack-sync" type="button" disabled>Sync members</button></div>
+              <div class="card-body stack">
+                <p id="slack-status" role="status">Checking connection…</p>
+                <div id="slack-detail"></div>
+                <div class="head-actions">
+                  <button class="button ghost small" id="slack-use" type="button" hidden>Use accounts in identity preview</button>
+                  <button class="button danger small" id="slack-disconnect" type="button" hidden>Disconnect workspace</button>
+                </div>
+                <div class="head-actions demo-controls" id="slack-demo-controls" hidden>
+                  <button class="button ghost small" id="slack-demo-remove" type="button">Simulate Morgan removal</button>
+                  <span class="hint" id="slack-demo-status" role="status">Sample workspace only</span>
+                </div>
+                <form class="head-actions" id="slack-reconnect" hidden>
+                  <label>Expected Slack workspace ID
+                    <input id="slack-workspace-id" type="text" maxlength="200" autocomplete="off" spellcheck="false" required>
+                  </label>
+                  <button class="button small" id="slack-reconnect-button" type="submit">Reconnect workspace</button>
+                </form>
+              </div>
+            </section>
+            <div id="slack-accounts"></div>
+          </section>
+
+          <section class="page" data-page="workforce" hidden>
+            <header class="page-head"><h1>Identity preview</h1><p>Compare an HR roster with observed app accounts before making access decisions.</p></header>
+            <section class="card">
+              <div class="card-head"><h2>Source data</h2><button class="button ghost small" type="button" id="workforce-example">Load example</button></div>
+              <form class="card-body stack" id="workforce-form">
+                <label class="workforce-input">Roster and app account JSON
+                  <textarea id="workforce-input" rows="9" required spellcheck="false" autocomplete="off" aria-describedby="workforce-help"></textarea>
+                </label>
+                <p class="hint" id="workforce-help">Use synthetic or test data. This preview does not save records or change access.</p>
+                <div class="actions" id="workforce-slack-read" hidden>
+                  <span class="hint" id="workforce-slack-source"></span>
+                  <button class="button ghost small" type="button" id="workforce-clear-slack">Use supplied accounts only</button>
+                </div>
+                <div><button class="button" type="submit" id="workforce-submit">Preview mapping</button></div>
+              </form>
+            </section>
+            <p class="workforce-status" id="workforce-status" role="status"></p>
+            <div class="stack" id="workforce-tasks"></div>
+            <div class="stack" id="workforce-results"></div>
+          </section>
+
+          <!-- Workforce overview -->
           <section class="page" data-page="overview" hidden>
-            <header class="page-head"><span class="eyebrow">LIVE CONTROL PLANE</span><h1>Overview</h1><p>Every agent action is decided by the server before it runs.</p></header>
+            <header class="page-head"><h1>Overview</h1><p>What needs attention across your connected apps. Every count comes from a saved read or a recorded task, and opens the list behind it.</p></header>
+            <p class="hint" id="ov-status" role="status"></p>
+            <div class="section-title">Workforce metrics</div>
+            <div class="metrics" id="ov-metrics"></div>
+            <div class="section-title">Pending work</div>
+            <div class="work-cards" id="ov-work"></div>
+            <div class="cols even">
+              <section class="card">
+                <div class="card-head"><h2>Connected sources</h2><a class="link" href="#connections">Connections</a></div>
+                <div id="ov-sources"></div>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2>Slack account mix</h2><span class="hint">Last complete read</span></div>
+                <div class="mix" id="ov-mix"></div>
+              </section>
+            </div>
+            <section class="card">
+              <div class="card-head"><h2>AI agents</h2><a class="link" href="#agents">Agent overview</a></div>
+              <div class="agent-strip" id="ov-agents"></div>
+            </section>
+          </section>
+
+          <!-- Agent overview -->
+          <section class="page" data-page="agents" hidden>
+            <header class="page-head"><span class="eyebrow">LIVE CONTROL PLANE</span><h1>Agent overview</h1><p>Every agent action is decided by the server before it runs.</p></header>
             <div class="stats" id="stats"></div>
             <div class="cols">
               <div class="stack">

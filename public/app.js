@@ -1,4 +1,6 @@
 // Presentation only. Every decision shown here was made and enforced by the server.
+import { checkSummary, connectorCatalog, slackChecks, slackErrors } from './connections.js';
+
 const $ = (id) => document.getElementById(id);
 const usd = (value) => `$${value.toFixed(value < 1 ? 4 : 2)}`;
 const time = (iso) => new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(iso));
@@ -45,7 +47,11 @@ function toast(message) {
 async function api(method, path, body) {
   const response = await fetch(path, { body: body === undefined ? undefined : JSON.stringify(body), headers: { 'content-type': 'application/json' }, method });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status})`);
+  if (!response.ok) {
+    const error = new Error(payload.error ?? `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
   return payload;
 }
 
@@ -55,7 +61,7 @@ function enterMaiam() {
   const welcome = $('welcome');
   welcome.classList.add('leaving');
   window.setTimeout(() => { welcome.hidden = true; }, 260);
-  if (!location.hash) location.hash = '#access';
+  if (!location.hash) location.hash = '#overview';
 }
 
 $('welcome').addEventListener('click', enterMaiam);
@@ -88,12 +94,12 @@ function renderChrome(state) {
   const pending = state.decisions.filter(isPending).length;
   $('nav-pending').hidden = pending === 0;
   $('nav-pending').textContent = String(pending);
-  if (pending > lastPending && currentPage() !== 'approvals' && currentPage() !== 'overview') toast('A high-risk action is waiting for you in Approvals.');
+  if (pending > lastPending && currentPage() !== 'approvals' && currentPage() !== 'agents') toast('A high-risk action is waiting for you in Approvals.');
   lastPending = pending;
 }
 let lastPending = 0;
 
-/* ---------- overview ---------- */
+/* ---------- agent overview ---------- */
 
 // Demo checklist: each item is proven by real audit events or decisions, never by the UI.
 const journey = [
@@ -131,7 +137,7 @@ function renderJourney(state) {
   $('journey').replaceChildren(...results.map(([label, done], index) => h('li', { class: done ? 'done' : '' }, h('i', {}, done ? '✓' : String(index + 1)), label)));
 }
 
-/* ---------- requests (overview + approvals) ---------- */
+/* ---------- requests (agent overview + approvals) ---------- */
 
 function countdown(expiresAt) {
   const seconds = Math.max(0, Math.round((Date.parse(expiresAt) - Date.now()) / 1000));
@@ -512,15 +518,651 @@ async function upgradeNow(event) {
   }
 }
 
+/* ---------- workforce identity preview ---------- */
+
+const workforceExample = {
+  dateFormat: 'dmy',
+  hrFields: { department: 'dept' },
+  departmentAliases: { 'Sales - EMEA': 'Sales EMEA', sales_emea: 'Sales EMEA', 'S-EMEA': 'Sales EMEA' },
+  people: [
+    { id: 'hr-01', fullName: 'Morgan Lee', email: 'morgan@example.test', dept: 'Sales - EMEA', employmentStatus: 'leaver', endDate: '20/11/2026' },
+    { id: 'hr-02', firstName: 'Avery', lastName: 'Chen', email: 'avery@example.test', aliases: ['avery.old@example.test'], dept: 'S-EMEA', managerEmail: 'morgan@example.test', startDate: '17/03/2025' },
+    { id: 'hr-03', fullName: 'Sam Rowan', email: 'shared@example.test', dept: 'Engineering' },
+    { id: 'hr-04', fullName: 'Robin Avery', email: 'robin@example.test', aliases: ['shared@example.test'], dept: 'Operations' }
+  ],
+  accounts: [
+    { connection: 'Slack test workspace', id: 'U01', email: 'avery.old@example.test', department: 'Operations' },
+    { connection: 'Slack test workspace', id: 'U02', email: 'shared@example.test' },
+    { connection: 'Slack test workspace', id: 'U03' },
+    { connection: 'Slack test workspace', id: 'U04', email: 'morgan@example.test', department: 'sales_emea', status: 'active' }
+  ]
+};
+
+function previewTable(title, columns, rows) {
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, title)),
+    rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, columns.map((label) => h('th', { scope: 'col' }, label)))),
+      h('tbody', {}, rows.map((row) => h('tr', {}, row.map((value) => h('td', {}, value ?? '—'))))))) :
+      h('p', { class: 'card-body hint' }, 'No rows in this source.'));
+}
+
+const offboardingStatusLabels = {
+  awaiting_removal: 'Awaiting removal', awaiting_verification: 'Awaiting verification',
+  provider_verified: 'Verified removed', still_active: 'Still active after task'
+};
+
+const offboardingReadbackNotes = {
+  sync_in_progress: 'Wait for the Slack sync in Connections to finish, then check again.',
+  disconnected: 'Reconnect this task’s workspace in Connections, sync members, then check again.',
+  wrong_workspace: 'Connect this task’s Slack workspace and sync members before checking again.',
+  incomplete_sync: 'The Slack read was incomplete. Sync members in Connections and check again.',
+  sync_failed: 'The Slack sync failed. Open Connections for details and retry.',
+  no_sync: 'Sync members in Connections before checking again.',
+  stale_sync: 'The last complete Slack read is out of date. Sync members and check again.',
+  sync_before_task: 'Sync members in Connections after opening the task, then check again.',
+  account_missing: 'The account was absent from the Slack read. Check access in Slack.',
+  account_state_unconfirmed: 'Slack returned an inconclusive account state. Check access in Slack.'
+};
+
+function offboardingTaskRow(initialTask) {
+  const details = h('div', { role: 'status' });
+  const feedback = h('div', { class: 'hint', role: 'status' });
+  const timestamp = (iso) => h('time', { datetime: iso }, new Date(iso).toLocaleString());
+  let task = initialTask;
+  let working = false;
+
+  const run = (operation, pending) => async () => {
+    if (working) return;
+    working = true;
+    check.setAttribute('aria-disabled', 'true');
+    attest.setAttribute('aria-disabled', 'true');
+    feedback.textContent = pending;
+    try {
+      const { connection, accountId } = task;
+      ({ task } = await api('POST', `/api/workforce/tasks/${operation}`, { connection, accountId }));
+      if (operation === 'attest' && document.activeElement === attest) check.focus();
+      render();
+      feedback.textContent = '';
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      working = false;
+      check.removeAttribute('aria-disabled');
+      attest.removeAttribute('aria-disabled');
+    }
+  };
+  const check = h('button', { class: 'button ghost small', type: 'button',
+    'aria-label': `Check Slack read for ${task.personName} (${task.accountId})`,
+    onclick: run('readback', 'Checking the saved Slack read…') }, 'Check Slack read');
+  const attest = h('button', { class: 'button ghost small', type: 'button',
+    'aria-label': `Record owner confirmation of manual removal for ${task.personName} (${task.accountId})`,
+    onclick: run('attest', 'Recording owner confirmation…') }, 'Record owner confirmation');
+  const evidenceQuery = new URLSearchParams({ connection: task.connection, accountId: task.accountId });
+  const download = h('a', { class: 'button ghost small', download: true,
+    href: `/api/workforce/tasks/evidence?${evidenceQuery}`,
+    'aria-label': `Download evidence for ${task.personName} (${task.accountId})` }, 'Download evidence');
+  const person = h('div', {}, `${task.personName} · ${task.personId}`,
+    h('details', { class: 'hint' }, h('summary', {}, 'Evidence reference'), h('code', {}, task.linkRef)));
+
+  function render() {
+    const { readback, ownerAttestation } = task;
+    attest.hidden = Boolean(ownerAttestation);
+    details.replaceChildren(h('strong', {}, offboardingStatusLabels[task.status] ?? task.status));
+    if (readback?.status === 'unavailable') {
+      details.append(h('div', { class: 'hint' }, 'Slack read unavailable. ', offboardingReadbackNotes[readback.reason] ?? 'Check the Slack connection and try again.'));
+      if (task.status === 'awaiting_removal') details.append(h('div', { class: 'hint' }, 'The workspace owner still needs to remove access in Slack.'));
+    } else if (readback) {
+      const observed = readback.status === 'provider_verified' ? 'Deactivated in Slack' : 'Active in Slack';
+      details.append(h('div', { class: 'hint' }, `${observed} · `, timestamp(readback.observedAt)));
+    } else {
+      details.append(h('div', { class: 'hint' }, 'Sync members in Connections after the manual removal.'));
+    }
+    if (ownerAttestation) details.append(h('div', { class: 'hint' }, 'Owner confirmed removal · ', timestamp(ownerAttestation.confirmedAt)));
+  }
+
+  render();
+  return [
+    person, `${task.workspace.name} · ${task.accountId}`, 'Workspace owner', details,
+    h('div', { class: 'offboarding-actions' }, check, attest, download, feedback)
+  ];
+}
+
+let workforceTaskRequest = 0;
+async function loadWorkforceTasks() {
+  const request = ++workforceTaskRequest;
+  const container = $('workforce-tasks');
+  try {
+    const { tasks } = await api('GET', '/api/workforce/tasks');
+    if (request !== workforceTaskRequest) return;
+    container.replaceChildren(...(tasks.length ? [previewTable('Offboarding tasks',
+      ['Person', 'Account', 'Assigned to', 'Status', 'Actions'], tasks.map(offboardingTaskRow))] : []));
+  } catch (error) {
+    if (request === workforceTaskRequest) container.textContent = error.message;
+  }
+}
+
+function workforceLinkCell(account) {
+  const savedLabel = (link, offboardingProposal) => {
+    const agrees = account.status === 'suggested' && account.candidates[0]?.id === link.personId;
+    const label = h('div', {}, h('span', { class: 'badge none' }, 'Link saved'),
+      h('div', { class: 'hint' }, agrees ? `Roster ID ${link.personId}` : `Review saved link to roster ID ${link.personId}`));
+    if (offboardingProposal) {
+      const message = h('span', { class: 'hint', role: 'status' });
+      const button = h('button', { class: 'button ghost small', type: 'button', onclick: async () => {
+        button.disabled = true;
+        message.textContent = 'Creating task…';
+        try {
+          await api('POST', '/api/workforce/tasks', { proposal: offboardingProposal });
+          button.remove();
+          message.textContent = 'Offboarding task created.';
+          await loadWorkforceTasks();
+        } catch (error) {
+          message.textContent = error.message;
+          button.disabled = error.status === 409;
+        }
+      } }, 'Create offboarding task');
+      label.append(button, message);
+    }
+    return label;
+  };
+  if (account.savedLink) return savedLabel(account.savedLink, account.offboardingProposal);
+  if (!account.linkProposal) return null;
+  const candidate = account.candidates[0];
+  const message = h('span', { class: 'hint', role: 'status' });
+  const button = h('button', {
+    class: 'button ghost small', type: 'button',
+    'aria-label': `Confirm link for ${candidate.name} and ${account.id}`,
+    onclick: async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      message.textContent = 'Saving…';
+      try {
+        const { link, offboardingProposal } = await api('POST', '/api/workforce/links/confirm', { proposal: account.linkProposal });
+        if (!result.isConnected) return;
+        result.replaceChildren(savedLabel(link, offboardingProposal));
+        $('workforce-status').textContent = `Link saved for ${candidate.name} and ${account.id}.`;
+      } catch (error) {
+        message.textContent = error.message;
+        button.disabled = error.status === 409;
+      }
+    }
+  }, 'Confirm link');
+  const result = h('div', {}, button, message);
+  return result;
+}
+
+function renderWorkforce({ people, accounts, slackRead }) {
+  const showChange = (raw, value) => raw && raw !== value ? `${raw} → ${value ?? 'Unresolved'}` : value;
+  const sourceValue = (observation) => observation.raw ?
+    h('div', {}, showChange(observation.raw, observation.value), h('div', { class: 'hint' }, `HR roster · ${observation.field}`)) : null;
+  const employmentLabels = { active: 'Active', leaver: 'Departed', on_leave: 'On leave', unknown: 'Unknown' };
+  const accountLabels = { active: 'Active', deleted: 'Deactivated', invited: 'Invited', external: 'External', bot: 'Bot', profile_only: 'Profile only' };
+  $('workforce-results').replaceChildren(
+    ...(slackRead ? [h('p', { class: 'hint' }, `Slack read · ${slackRead.workspace.name} · `,
+      h('time', { datetime: slackRead.observedAt }, new Date(slackRead.observedAt).toLocaleString()))] : []),
+    previewTable('HR roster', ['Person', 'Department', 'Employment', 'Start date', 'End date', 'Manager', 'Needs attention'], people.map((person) => [
+      `${person.name} · ${person.id}`, sourceValue(person.department),
+      employmentLabels[person.employmentStatus?.value] ?? 'Unknown',
+      sourceValue(person.startDate), person.endDate ? sourceValue(person.endDate) : null,
+      person.manager ? h('div', {}, `${person.manager.name} `, h('span', { class: 'badge none' }, 'From roster')) :
+        h('span', { class: 'badge none' }, 'Unknown'),
+      person.issues.join(' ') || null
+    ])),
+    previewTable('App account matches', ['Account', 'Email', 'Result', 'People', 'Observed department', 'Needs attention', 'Identity link'], accounts.map((account) => [
+      h('div', {}, `${account.connection} · ${account.id}`, h('div', { class: 'hint' },
+        `${account.source === 'slack' ? 'Slack read' : 'Supplied'} · ${accountLabels[account.accountStatus] ?? 'Unknown'}`)), account.email || null,
+      [account.status === 'suggested' ? 'Suggested' : 'Needs review', account.evidence].filter(Boolean).join(' · '),
+      account.candidates.map((person) => `${person.name} · ${person.id}`).join(', ') +
+        (account.candidateCount > account.candidates.length ? `, +${account.candidateCount - account.candidates.length} more` : '') || null,
+      showChange(account.department.observed, account.department.normalized), account.issues.join(' ') || null, workforceLinkCell(account)
+    ])));
+  const suggested = accounts.filter((account) => account.status === 'suggested').length;
+  $('workforce-status').textContent = `${people.length} people · ${suggested} suggested links · ${accounts.length - suggested} accounts need review`;
+}
+
+let workforcePreviewVersion = 0;
+let selectedSlackRead = null;
+
+function clearWorkforce() {
+  workforcePreviewVersion += 1;
+  $('workforce-results').replaceChildren();
+  $('workforce-status').textContent = '';
+}
+
+function selectWorkforceSlackRead(read) {
+  selectedSlackRead = read;
+  $('workforce-slack-read').hidden = !read;
+  $('workforce-slack-source').textContent = read ?
+    `Selected Slack read · ${read.workspace.name} · ${new Date(read.observedAt).toLocaleString()}. Replaces supplied accounts for this connection.` : '';
+  clearWorkforce();
+}
+
+function invalidateWorkforceSlackRead() {
+  if (!selectedSlackRead?.ref) return;
+  selectedSlackRead = { ...selectedSlackRead, ref: null };
+  $('workforce-slack-source').textContent = 'Select a fresh Slack read from Connections, or use supplied accounts only.';
+  clearWorkforce();
+}
+
+// The server refuses a preview when the selected Slack read changed or expired (a new sync, 24 hours, a restart).
+// Pick up the newest read, or say plainly that a sync is needed, instead of leaving a dead read selected.
+async function recoverSlackRead() {
+  let message = 'No fresh Slack read is available. Sync members in Connections, then select the read again.';
+  try {
+    const state = await api('GET', '/api/workforce/slack');
+    if (state.previewRef && state.snapshot) {
+      selectWorkforceSlackRead({ ref: state.previewRef, workspace: state.snapshot.workspace, observedAt: state.snapshot.observedAt });
+      message = 'The Slack read had changed, so nothing was previewed. The newest read is now selected. Preview again.';
+    } else {
+      invalidateWorkforceSlackRead();
+    }
+  } catch {
+    invalidateWorkforceSlackRead();
+  }
+  $('workforce-status').textContent = message;
+}
+
+$('workforce-input').addEventListener('input', clearWorkforce);
+$('workforce-clear-slack').addEventListener('click', () => {
+  selectWorkforceSlackRead(null);
+  $('workforce-input').focus();
+});
+$('workforce-example').addEventListener('click', () => {
+  const example = selectedSlackRead ? { ...workforceExample, accounts: [] } : workforceExample;
+  $('workforce-input').value = JSON.stringify(example, null, 2);
+  clearWorkforce();
+  $('workforce-input').focus();
+});
+$('workforce-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if ($('workforce-submit').disabled) return;
+  if (selectedSlackRead && !selectedSlackRead.ref) {
+    $('workforce-status').textContent = 'Select a fresh Slack read from Connections before previewing.';
+    return;
+  }
+  clearWorkforce();
+  const version = workforcePreviewVersion;
+  let input;
+  try {
+    input = JSON.parse($('workforce-input').value);
+  } catch {
+    $('workforce-status').textContent = 'Enter valid JSON or load the example.';
+    return;
+  }
+  $('workforce-submit').disabled = true;
+  $('workforce-example').disabled = true;
+  $('workforce-input').readOnly = true;
+  $('workforce-status').textContent = 'Preparing preview…';
+  try {
+    if (input && typeof input === 'object' && !Array.isArray(input)) {
+      delete input.slackPreviewRef;
+      if (selectedSlackRead) input.slackPreviewRef = selectedSlackRead.ref;
+    }
+    const result = await api('POST', '/api/workforce/preview', input);
+    if (version === workforcePreviewVersion) renderWorkforce(result);
+  } catch (error) {
+    if (version === workforcePreviewVersion) {
+      if (error.status === 409 && selectedSlackRead) await recoverSlackRead();
+      else $('workforce-status').textContent = error.message;
+    }
+  } finally {
+    $('workforce-submit').disabled = false;
+    $('workforce-example').disabled = false;
+    $('workforce-input').readOnly = false;
+  }
+});
+
 /* ---------- pages + refresh ---------- */
 
-const pages = ['overview', 'access', 'approvals', 'spend', 'ledger', 'plans'];
-const titles = { access: 'Access map', approvals: 'Approvals', ledger: 'Audit log', overview: 'Overview', plans: 'Plans', spend: 'Spend' };
+let slackConnection = null;
+let slackPollTimer;
+let slackStatusVersion = 0;
+
+const slackAccountType = {
+  member: 'Member', single_channel_guest: 'Single-channel guest', multi_channel_guest: 'Multi-channel guest',
+  guest: 'Guest (channel scope unknown)', bot: 'Bot', external: 'External', profile_only: 'Profile only'
+};
+const slackWorkspaceRole = { member: 'Member', admin: 'Admin', owner: 'Owner', primary_owner: 'Primary owner' };
+const slackSnapshotMaxAgeHours = 24;
+
+function slackSnapshotDetails(snapshot, error) {
+  const accountsWithEmail = snapshot.accounts.filter((account) => account.email).length;
+  const observedAt = new Date(snapshot.observedAt ?? NaN);
+  const age = Math.max(0, Date.now() - observedAt.getTime());
+  const minutes = Math.floor(age / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' });
+  let lastCompleteRead = 'Unknown';
+  if (Number.isFinite(age)) {
+    let label = 'Just now';
+    if (days) label = relativeTime.format(-days, 'day');
+    else if (hours) label = relativeTime.format(-hours, 'hour');
+    else if (minutes) label = relativeTime.format(-minutes, 'minute');
+    lastCompleteRead = h('time', { datetime: observedAt.toISOString(), title: observedAt.toLocaleString() }, label);
+  }
+  const facts = [
+    ['Workspace', `${snapshot.workspace.name} (${snapshot.workspace.id})`],
+    ['Last complete read', lastCompleteRead],
+    ['Email coverage', `${accountsWithEmail} of ${snapshot.accounts.length} accounts`]
+  ];
+  const emailNote = {
+    unavailable: 'Ask a Slack app administrator to approve users:read.email for email matching.',
+    unknown: 'Slack email permission could not be confirmed.'
+  }[snapshot.emailVisibility];
+  const notes = [emailNote];
+  if (hours >= slackSnapshotMaxAgeHours) notes.push('The last complete snapshot is at least 24 hours old. Sync for current data.');
+  if (!Number.isFinite(age)) notes.push('The observation date is unavailable. Sync for current data.');
+  if (error) notes.push('Showing the previous complete observation. Complete a fresh sync before using it for a preview.');
+  return [
+    h('dl', { class: 'connection-facts' }, facts.map(([label, value]) => h('div', {}, h('dt', {}, label), h('dd', {}, value)))),
+    ...notes.filter(Boolean).map((note) => h('p', { class: 'hint connection-note' }, note))
+  ];
+}
+
+const everyText = (ms) => ms < 60_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`;
+const autoSyncText = (state) => `Refreshes automatically every ${everyText(state.autoSyncMs)}.` +
+  (state.nextAutoSyncAt ? ` Next read about ${new Date(state.nextAutoSyncAt).toLocaleTimeString()}.` : '');
+
+// Slack keeps deactivated people in its member list, so a removed account stays listed. Say so plainly.
+const slackStatusLabels = {
+  active: ['allow', 'Active'], deleted: ['block', 'Deactivated'], bot: ['neutral', 'Bot'],
+  invited: ['neutral', 'Invited'], external: ['neutral', 'External'], profile_only: ['neutral', 'Profile only']
+};
+const slackStatusBadge = (status) => {
+  const [tone, label] = slackStatusLabels[status] ?? ['neutral', 'Unknown'];
+  return h('span', { class: `badge ${tone}` }, label);
+};
+
+// Corma's connector states, each with text as well as colour.
+const connectorTone = {
+  Connected: 'allow', 'Invalid credentials': 'block', 'Needs configuration': 'approval_required', Available: 'neutral', Unavailable: 'neutral'
+};
+const checkLabels = {
+  pass: ['allow', 'Passed'], fail: ['block', 'Fix needed'], warn: ['approval_required', 'Check this'],
+  unknown: ['neutral', 'Could not confirm'], waiting: ['neutral', 'Not checked yet']
+};
+
+function connectorCard(connector) {
+  const collected = connector.lastCollected ?
+    h('time', { datetime: connector.lastCollected, title: new Date(connector.lastCollected).toLocaleString() }, relativeAge(connector.lastCollected)) :
+    'Not collected yet';
+  const slackAction = connector.id === 'slack' ? h('button', { class: 'button small' + (connector.state === 'Connected' ? ' ghost' : ''), type: 'button',
+    onclick: () => { $('connect-slack').scrollIntoView({ block: 'start' }); $('connect-slack-title').focus(); } },
+    connector.state === 'Connected' ? 'Review Slack checks' : 'Connect Slack') : null;
+  return h('article', { class: 'card connector-card', 'data-connector': connector.id },
+    h('div', { class: 'connector-top' }, h('h2', {}, connector.name), h('span', { class: `badge ${connectorTone[connector.state]}` }, connector.state)),
+    h('dl', { class: 'connector-facts' },
+      h('div', {}, h('dt', {}, 'What MAIAM can read'), h('dd', {}, connector.reads.map((line) => h('span', {}, line)))),
+      h('div', {}, h('dt', {}, 'What MAIAM can change'), h('dd', {}, connector.writes)),
+      h('div', {}, h('dt', {}, 'Last data collected'), h('dd', {}, collected))),
+    connector.reason ? h('p', { class: 'connector-reason' }, connector.reason) : null,
+    slackAction);
+}
+
+function renderConnectors(state) {
+  $('connector-cards').replaceChildren(...connectorCatalog(state).map(connectorCard));
+  const checks = slackChecks(state);
+  $('connect-slack-summary').textContent = checkSummary(checks);
+  $('slack-checks').replaceChildren(...checks.map((check) => {
+    const [tone, label] = checkLabels[check.status];
+    return h('li', { class: `check ${check.status}`, 'data-check': check.id },
+      h('span', { class: `badge ${tone}` }, label), h('strong', {}, check.title), h('small', {}, check.detail),
+      check.fix && check.status !== 'pass' ? h('p', { class: 'check-fix' }, h('b', {}, 'What to fix: '), check.fix) : null);
+  }));
+}
+
+function renderSlack(state) {
+  if (selectedSlackRead?.ref && selectedSlackRead.ref !== state.previewRef) invalidateWorkforceSlackRead();
+  slackConnection = state;
+  renderConnectors(state);
+  const snapshot = state.snapshot;
+  $('slack-demo-controls').hidden = !state.demoRemovalAvailable;
+  $('slack-demo-remove').disabled = Boolean(state.syncing);
+  $('slack-sync').hidden = Boolean(state.disconnected);
+  $('slack-sync').disabled = !state.configured || state.syncing || state.disconnected;
+  $('slack-use').hidden = !snapshot;
+  $('slack-use').disabled = !state.previewRef;
+  $('slack-disconnect').hidden = !snapshot;
+  $('slack-disconnect').disabled = state.syncing;
+  $('slack-reconnect').hidden = !state.disconnected;
+  if (!state.disconnected) $('slack-workspace-id').value = '';
+  $('slack-reconnect-button').disabled = !state.configured || state.syncing;
+  $('slack-workspace-id').disabled = !state.configured || state.syncing;
+  $('slack-status').textContent = state.syncing ? 'Reading Slack members…' : state.error ?
+    (slackErrors[state.error] ?? 'The member list could not be read. Try again.') :
+    state.disconnected ? 'Slack workspace disconnected.' :
+    state.configured ? (snapshot ? 'Complete member read' : 'Ready for the first member read') :
+      'Add a Slack test token to the local server to enable sync.';
+  $('slack-detail').replaceChildren(...(snapshot ? slackSnapshotDetails(snapshot, state.error) : []));
+  if (state.autoSyncMs && !state.disconnected) $('slack-detail').append(h('p', { class: 'hint connection-note', id: 'slack-auto' }, autoSyncText(state)));
+  if (state.disconnected && state.retired) {
+    $('slack-detail').append(h('p', { class: 'hint' },
+      `Previous workspace: ${state.retired.workspace.name} (${state.retired.workspace.id}).`));
+    $('slack-detail').append(h('p', { class: 'hint' }, state.configured ?
+      'For a different workspace, update the Slack test token on the server first.' :
+      'Add a Slack test token to the local server before reconnecting.'));
+  }
+  $('slack-accounts').replaceChildren(...(snapshot ? [previewTable('Observed Slack accounts',
+    ['Name', 'Account ID', 'Email', 'Status', 'Account type', 'Workspace role'],
+    snapshot.accounts.map((account) => [
+      account.name, account.id, account.email || null, slackStatusBadge(account.status),
+      slackAccountType[account.accountType] ?? 'Unknown',
+      slackWorkspaceRole[account.workspaceRole] ?? 'Unknown'
+    ]))] : []));
+}
+
+async function loadSlack(actionError) {
+  const version = ++slackStatusVersion;
+  clearTimeout(slackPollTimer);
+  try {
+    const state = await api('GET', '/api/workforce/slack');
+    if (version !== slackStatusVersion) return;
+    renderSlack(state);
+    if (actionError && !state.error && !state.syncing) {
+      $('slack-status').textContent = actionError;
+      $('slack-use').disabled = true;
+    }
+    if (state.syncing && currentPage() === 'connections') slackPollTimer = setTimeout(loadSlack, 1500);
+  } catch (error) {
+    if (version !== slackStatusVersion) return;
+    $('slack-status').textContent = error.message;
+    $('slack-sync').disabled = !slackConnection?.configured || Boolean(slackConnection.disconnected);
+    $('slack-use').disabled = true;
+    $('slack-disconnect').disabled = !slackConnection?.snapshot;
+    $('slack-reconnect-button').disabled = !slackConnection?.configured;
+    $('slack-workspace-id').disabled = !slackConnection?.configured;
+  }
+}
+
+async function runSlackAction(action, message, body) {
+  invalidateWorkforceSlackRead();
+  slackStatusVersion += 1;
+  clearTimeout(slackPollTimer);
+  for (const id of ['slack-sync', 'slack-use', 'slack-disconnect', 'slack-workspace-id', 'slack-reconnect-button']) {
+    $(id).disabled = true;
+  }
+  $('slack-status').textContent = message;
+  let actionError;
+  try {
+    await api('POST', `/api/workforce/slack/${action}`, body);
+  } catch (error) {
+    actionError = error.message;
+  }
+  await loadSlack(actionError);
+}
+
+$('slack-sync').addEventListener('click', () => runSlackAction('sync', 'Reading Slack members…'));
+$('slack-demo-remove').addEventListener('click', async () => {
+  try {
+    await api('POST', '/api/workforce/slack/demo-removal', {});
+    $('slack-demo-status').textContent = 'Morgan was deactivated in the sample data. Sync members to read the change.';
+  } catch (error) {
+    $('slack-demo-status').textContent = error.message;
+  }
+});
+$('slack-disconnect').addEventListener('click', () => runSlackAction('disconnect', 'Disconnecting Slack workspace…'));
+$('slack-reconnect').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if ($('slack-reconnect-button').disabled) return;
+  return runSlackAction('reconnect', 'Reading Slack members…', { workspaceId: $('slack-workspace-id').value });
+});
+
+$('slack-use').addEventListener('click', () => {
+  if (!slackConnection?.previewRef || $('slack-use').disabled) return;
+  const { workspace, observedAt } = slackConnection.snapshot;
+  selectWorkforceSlackRead({ ref: slackConnection.previewRef, workspace, observedAt });
+  location.hash = '#workforce';
+  $('workforce-status').textContent = 'Review the roster, then preview mapping.';
+});
+
+/* ---------- workforce overview ---------- */
+// Every number here comes from the saved Slack read or a recorded offboarding task.
+// Nothing is estimated. Things MAIAM cannot know yet say what source they need.
+
+const relativeAge = (iso) => {
+  const minutes = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(minutes)) return 'Unknown';
+  const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' });
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return relative.format(-minutes, 'minute');
+  if (minutes < 1440) return relative.format(-Math.floor(minutes / 60), 'hour');
+  return relative.format(-Math.floor(minutes / 1440), 'day');
+};
+
+const toneBadge = { ok: 'allow', warn: 'approval_required', bad: 'block', neutral: 'neutral' };
+
+function slackFreshness(slack) {
+  const snapshot = slack.snapshot;
+  if (slack.disconnected) return { tone: 'neutral', label: 'Disconnected', note: 'The Slack workspace was disconnected.' };
+  if (!snapshot) {
+    return slack.configured
+      ? { tone: 'neutral', label: 'No read yet', note: 'Run the first member read in Connections.' }
+      : { tone: 'neutral', label: 'Not connected', note: 'Add a Slack test token to the local server.' };
+  }
+  if (slack.error) return { tone: 'bad', label: 'Needs attention', note: 'The last sync failed. Showing the previous complete read.' };
+  const hours = (Date.now() - Date.parse(snapshot.observedAt)) / 3_600_000;
+  if (!(hours < slackSnapshotMaxAgeHours)) return { tone: 'warn', label: 'Stale', note: 'The last complete read is 24 hours old or older.' };
+  return { tone: 'ok', label: 'Connected', note: 'The last complete read is fresh.' };
+}
+
+// null means "not read yet", which is shown as a dash. A real 0 from a complete read stays 0.
+const count = (value, tone) => value === null ?
+  h('span', { class: 'count zero', title: 'Not read yet' }, '—') :
+  h('span', { class: `count ${value ? tone : 'zero'}` }, String(value));
+const workRow = (href, title, note, right) => h(href ? 'a' : 'div', { class: href ? 'work-row' : 'work-row static', ...(href ? { href } : {}) },
+  h('strong', {}, title), h('small', {}, note), right);
+const workCard = (title, hint, ...rows) => h('section', { class: 'card work-card' },
+  h('div', { class: 'card-head' }, h('h2', {}, title), h('span', { class: 'hint' }, hint)), ...rows);
+const overviewMetric = (label, value, note, badge) => h('div', { class: 'metric' },
+  h('div', { class: 'metric-top' }, label, badge ?? null), h('strong', {}, value), h('small', {}, note));
+
+function accountMixLabel(account) {
+  if (account.status === 'deleted') return 'Deactivated';
+  if (account.status === 'invited') return 'Invited';
+  return slackAccountType[account.accountType] ?? 'Unclassified';
+}
+
+let overviewKey = '';
+let overviewRequest = 0;
+
+function renderOverview({ slack, tasks }) {
+  const pending = latest ? latest.decisions.filter(isPending).length : null;
+  const minute = Math.floor(Date.now() / 60_000);
+  const key = JSON.stringify([slack, tasks.map((task) => task.status), pending, minute]);
+  if (key === overviewKey) return;
+  overviewKey = key;
+
+  const snapshot = slack.snapshot;
+  const accounts = snapshot?.accounts ?? [];
+  const live = accounts.filter((account) => account.status !== 'deleted');
+  const fresh = slackFreshness(slack);
+  const freshBadge = h('span', { class: `badge ${toneBadge[fresh.tone]}` }, fresh.label);
+  const show = (value) => (snapshot ? String(value) : '—');
+  const privileged = live.filter((account) => ['owner', 'primary_owner', 'admin'].includes(account.workspaceRole)).length;
+  const guests = live.filter((account) => ['single_channel_guest', 'multi_channel_guest', 'guest', 'external', 'profile_only'].includes(account.accountType)).length;
+  const tasksWith = (status) => tasks.filter((task) => task.status === status).length;
+
+  $('ov-metrics').replaceChildren(
+    overviewMetric('Slack accounts', show(accounts.length), snapshot ? snapshot.workspace.name : fresh.note),
+    overviewMetric('Active', show(accounts.filter((account) => account.status === 'active').length), 'Slack reports these accounts active'),
+    overviewMetric('Deactivated', show(accounts.filter((account) => account.status === 'deleted').length), 'Deleted or suspended in Slack'),
+    overviewMetric('Last data collected', snapshot ? relativeAge(snapshot.observedAt) : '—', snapshot ? 'Source: Slack members read' : fresh.note, freshBadge));
+
+  $('ov-work').replaceChildren(
+    workCard('Access', 'From the last Slack read',
+      workRow('#connections', 'Privileged accounts', 'Owners and admins', count(snapshot ? privileged : null, 'warn')),
+      workRow('#connections', 'Guests and external', 'Guest, external or profile-only accounts', count(snapshot ? guests : null, 'warn'))),
+    workCard('Offboarding', 'MAIAM re-reads Slack to verify',
+      workRow('#workforce', 'Awaiting removal', 'The app owner still has to remove access', count(tasksWith('awaiting_removal'), 'warn')),
+      workRow('#workforce', 'Awaiting verification', 'Run a fresh Slack read to confirm', count(tasksWith('awaiting_verification'), 'warn')),
+      workRow('#workforce', 'Still active after task', 'Slack still shows the account active', count(tasksWith('still_active'), 'bad')),
+      workRow('#workforce', 'Verified removed', 'A fresh Slack read shows the account deactivated', count(tasksWith('provider_verified'), 'ok'))),
+    workCard('Data and approvals', 'What needs a source or a decision',
+      workRow(null, 'Upcoming joiners and leavers', 'Next 7 days. Needs an HR source.', h('span', { class: 'badge neutral' }, 'Needs HR source')),
+      workRow('#connections', 'Slack read', fresh.note, freshBadge.cloneNode(true)),
+      workRow('#approvals', 'Agent approvals waiting', 'High-risk agent actions that need you', count(pending, 'warn'))));
+
+  $('ov-sources').replaceChildren(
+    h('div', { class: 'source-row' }, h('strong', {}, 'Slack'),
+      h('small', {}, snapshot ? `${snapshot.workspace.name} · last data collected ${relativeAge(snapshot.observedAt)}` +
+        (slack.autoSyncMs && !slack.disconnected ? ` · refreshes every ${everyText(slack.autoSyncMs)}` : '') : fresh.note),
+      freshBadge.cloneNode(true)),
+    ...[['HR source', 'Roster is pasted into Identity preview. A live HR connection is planned.'],
+      ['Identity provider', 'Google Workspace or Microsoft Entra ID. Planned.']].map(([name, note]) =>
+      h('div', { class: 'source-row' }, h('strong', {}, name), h('small', {}, note), h('span', { class: 'badge neutral' }, 'Planned'))));
+
+  const mix = new Map();
+  accounts.forEach((account) => mix.set(accountMixLabel(account), (mix.get(accountMixLabel(account)) ?? 0) + 1));
+  $('ov-mix').replaceChildren(...(snapshot
+    ? [...mix].sort((a, b) => b[1] - a[1]).map(([label, value]) => h('div', { class: 'mix-row' },
+      h('span', {}, label), h('div', { class: 'bar' }, h('span', { style: `width:${Math.round((value / accounts.length) * 100)}%` })), h('b', {}, String(value))))
+    : [h('p', { class: 'hint' }, 'Read Slack members in Connections to see the account mix.')]));
+}
+
+let overviewAgentsKey = '';
+function renderOverviewAgents(state) {
+  const active = state.agents.filter((agent) => agent.status === 'active').length;
+  const pending = state.decisions.filter(isPending).length;
+  const blocked = state.decisions.filter((decision) => decision.decision === 'block').length;
+  const key = JSON.stringify([active, state.agents.length, pending, blocked, state.ledger.verified]);
+  if (key === overviewAgentsKey) return;
+  overviewAgentsKey = key;
+  $('ov-agents').replaceChildren(
+    h('span', {}, h('b', {}, `${active} of ${state.agents.length}`), ' agents active · ', h('b', {}, String(pending)), ' waiting for you · ',
+      h('b', {}, String(blocked)), ' actions blocked'),
+    h('span', { class: `badge ${state.ledger.verified ? 'allow' : 'block'}` }, state.ledger.verified ? 'Audit chain verified' : 'Audit chain broken'));
+}
+
+async function loadOverview() {
+  const request = ++overviewRequest;
+  try {
+    const [slack, { tasks }] = await Promise.all([api('GET', '/api/workforce/slack'), api('GET', '/api/workforce/tasks')]);
+    if (request !== overviewRequest) return;
+    $('ov-status').textContent = '';
+    renderOverview({ slack, tasks });
+  } catch (error) {
+    if (request === overviewRequest && !locked) $('ov-status').textContent = `Overview could not load: ${error.message}`;
+  }
+}
+
+setInterval(() => { if (currentPage() === 'overview' && !locked) loadOverview(); }, 5000);
+// When the server refreshes Slack on a timer, keep the Connections page in step without a click.
+setInterval(() => {
+  if (currentPage() === 'connections' && !locked && slackConnection?.autoSyncMs && !slackConnection.syncing) loadSlack();
+}, 5000);
+
+const pages = ['overview', 'connections', 'workforce', 'agents', 'access', 'approvals', 'spend', 'ledger', 'plans'];
+const titles = {
+  overview: 'Overview', connections: 'Connections', workforce: 'Identity preview', agents: 'Agent overview', access: 'Access map',
+  approvals: 'Approvals', ledger: 'Audit log', plans: 'Plans', spend: 'Spend'
+};
 let locked = false;
 
 function currentPage() {
   const page = location.hash.slice(1);
-  return pages.includes(page) ? page : 'access';
+  return pages.includes(page) ? page : 'overview';
 }
 
 function showPage() {
@@ -529,6 +1171,9 @@ function showPage() {
   document.querySelectorAll('[data-page]').forEach((node) => { node.hidden = locked || node.dataset.page !== page; });
   document.querySelectorAll('[data-nav]').forEach((node) => node.classList.toggle('active', node.dataset.nav === page));
   $('crumb').textContent = titles[page];
+  if (page === 'overview' && !locked) { overviewKey = ''; loadOverview(); }
+  if (page === 'connections' && !locked) loadSlack();
+  if (page === 'workforce' && !locked) loadWorkforceTasks();
   window.scrollTo(0, 0);
 }
 
@@ -547,6 +1192,7 @@ async function refresh() {
     renderSpend(latest);
     renderLedger(latest);
     renderPlans(latest);
+    renderOverviewAgents(latest);
   } catch (error) {
     if (error.message.includes('Owner session')) {
       if (!locked) { locked = true; showPage(); }
