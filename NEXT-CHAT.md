@@ -1,113 +1,98 @@
-# Handoff to the next chat (2 December 2026)
+# Handoff to the next chat (3 December 2026)
 
-Paste the prompt at the bottom into a new Agent chat. Everything the new chat needs is in the files it names.
+Paste the prompt at the bottom into a new Agent chat (or another IDE). Everything the new chat needs is in the files it names.
 
 ## State right now
 
-- `MAIAM/` is a Git repository on branch `docs/workforce-iam-engineering`. Nothing from the workforce slices is committed: 14 tracked files are modified and 15 paths are untracked. Ask the owner before committing or branching.
-- `npm test`: 63 pass. `npm run test:ui`: 12 pass (Playwright, real clicks). `npm run check:encoding`: clean. All re-run by the audit on 2 December.
-- Built so far:
-  - Corma-structured shell and Overview.
-  - Slack read (members, status, type, role, scopes).
-  - Identity preview against a pasted roster, and owner-confirmed links.
-  - Manual offboarding tasks with readback and evidence export.
-  - Optional background re-sync.
-  - **The Connections page:** five connector cards with Corma's states, and the "Connect Slack" panel with six checks.
-  - Sample workspace (`npm run demo`, port 4324).
-- Slack is the only connector. It is read-only. Setup is one server-side token in `MAIAM_SLACK_TOKEN`. There is no token field on the page, by design.
-- The audit of the Connections slice is in `AUDIT-2026-12-02.md`. It found no critical defects, six medium defects and one high process risk (the uncommitted tree).
+- Repo: `MAIAM/`, branch `feat/workforce-connections`, private GitHub repo `cwelo-core/MAIAM`. Nothing is merged to `main`. No pull request.
+- Commits on the branch, newest first: P0-A offboarding board (step board, retry, manual), C1 connection card and consent panel (`300e066`), A1 cross-page write guard (`aef7f2f`), docs (`a3dea35`), first workforce slices (`3abccd5`). Check `git log --oneline -6` for the exact hashes; the P0-A commit was amended once.
+- Gates at the last full run: `npm test` 81 of 81, `npm run test:ui` 13 of 13, `npm run check:encoding` clean. Re-run all three before trusting this.
+- **Live Slack proof done (3 Dec).** Owner's Cwelo workspace: Slack card **Connected**, **7 of 7** checks, real Slack returned the scope list, members listed (two bots and one primary owner with email). The spare-user deactivate check is **not** done (no spare human account). It is queued for a Grok-assisted click session later.
 
-## Next task: fix the audit findings, then the live Slack test
+## Plan labels (so nobody mixes them up)
 
-Build one finding at a time, with a test each time (rules in `AGENTS.md` and `LESSONS.md`). Finding numbers refer to `AUDIT-2026-12-02.md`, section 4.
+- **Ax** = audit finding, a bug in work already built (`AUDIT-2026-12-02.md`).
+- **Px** = new feature from the research (P0-A offboarding board, P0-B unmatched queue, P0-C connection card, P0-D sign-in and roles; P1 agents, failure policy, Slack OAuth, custom roles; P2 reviews, second connector).
+- **Cx** = chapter inside Phase 1.
 
-1. **Finding 1 (security).** Reject owner POSTs whose `Origin` does not match the host, or require `application/json` on every POST. Add one server test with a form-encoded POST.
-2. **Finding 3 (state).** A disconnected workspace whose reconnect failed with a missing permission or the wrong workspace shows Needs configuration. Add the unit test.
-3. **Findings 2, 7, 8 (connectivity).** The rejected-token fix text ends with "then select Sync members". Read-based checks say they describe the last read and give its time. A missing scope or wrong workspace marks "Slack accepts the token" as passed. `SLACK_TOKEN_REQUIRED` gets its own message. Optional, if small: tie the stored read to a short hash of the token.
-4. **Finding 4 (integration).** Show the 1,000-account preview limit as a check, unless the owner chooses to raise the limit.
-5. **Finding 5 (Corma card).** Workspace name under "Slack", read and write count chips, a warning on a failing read, a red border for Invalid credentials, "Last check" plus "Reason" from `lastAttempt`, Disconnect on the card, and a warning on the Connections sidebar item. "Retest" replaces "Connect Slack" on an Invalid-credentials card (finding 10).
-6. **Findings 9, 11, 12, 13 (quality).** Show every reason that applies, use one 24-hour constant and one message set, fix the `aria-label` on the card grid, and add a keyboard path to the focus test.
-7. **Then** the owner's live Slack test below.
+## Done
 
-Wait for the owner's answers on finding 6 (no-token state) and finding 17 (branch and commit) before changing those.
+- A1, C1 (P0-C), P0-A. Live Slack proof (Chapter 1 Part 4, except the spare-user check).
+- P0-A detail: each offboarding task has three steps (remove, fresh Slack read, evidence), statuses Pending, Running, Done, Failed, Unverified, Verified. Board tiles Upcoming, Ongoing, Needs attention, Verified. **Retry step** (re-checks the saved read, only on the read step) and **I did this manually** (records the owner action, never marks the task Verified). Evidence JSON gains `task.steps`, `task.board` and step events. Logic lives in `public/offboarding.js` and is imported by `src/server.js`.
 
-## Corma visuals: what we have
+## Next, in order
 
-- Docs: `CormaResearch/Docs/02-connectors-and-slack.md`, roadmap section 4b.
-- HD screenshots: `CormaResearch/Screenshots/HD/INDEX.md` lists the video frames.
-- HD docs pack: `CormaResearch/Screenshots/HD/docs/DOCS-INDEX.md` lists the files, which sit inside `corma-docs-hd-part01.zip` to `part06.zip`. The connector screens are in parts 05 and 06. `AUDIT-2026-12-02.md`, section 6, names the exact files to extract:
-  - status definitions
-  - the error card and the "Credentials likely invalid" popover
-  - the Manage and Disconnect card
-  - the read and write chips
-  - Corma's Slack setup
-- Extract only those entries to a temporary folder. Never copy Corma images, logos or text into `public/`.
-- Still missing: Corma's OAuth connect flow, as a live recording.
+1. **P0-B · Unmatched-accounts queue.** Count chip, filters (no HR match, ambiguous, bot, guest), row selection, **Match selected** for unique exact-email suggestions with a preview and confirm step, real empty state with last read time. Acceptance criteria: `CormaResearch/MAIAM-BUILD-PROMPT.md`.
+2. **P0-D · Sign-in and roles** (owner, reviewer, viewer, auditor). Every write records the acting user.
+3. **P1 · Slack OAuth** (customer-safe Connect then Allow, encrypted token storage, HTTPS redirect). The env-token route is a builder test only; customers must never create a Slack app or paste a token. This was always planned (Chapter 4, now P1).
+4. Optional later: A2 token-hash binding, A5 Manage and Disconnect on the card, remaining A11 duplication.
 
-## Live Slack test (owner's own workspace)
+## How the owner runs the live app (no PowerShell variables needed)
 
-Never paste a token into chat. Set it as an environment variable on the owner's machine only.
+1. In `MAIAM/`, the real settings live in `.env` (gitignored). `.env.example` is only a template. Set `MAIAM_WORKFORCE_WORKSPACE_ID`, `MAIAM_WORKFORCE_DB_PATH` and `MAIAM_SLACK_TOKEN` there.
+2. From the `MAIAM` folder (not its parent): `npm start`.
+3. Open the printed `Owner sign-in` link. Connections, then Sync members.
 
-1. Go to api.slack.com/apps, choose Create New App, From scratch. Name it "MAIAM test" and pick the test workspace.
-2. OAuth & Permissions, Bot Token Scopes: add `users:read` and `users:read.email`.
-3. Click Install to Workspace and approve. Copy the Bot User OAuth Token (starts with `xoxb-`).
-4. In PowerShell, in the `MAIAM` folder:
-   `$env:MAIAM_SLACK_TOKEN = "xoxb-your-token"`
-   `$env:MAIAM_WORKFORCE_WORKSPACE_ID = "slack-test"`
-   `$env:MAIAM_WORKFORCE_DB_PATH = ".maiam\slack-test.sqlite"`
-   `npm start`
-5. Open the sign-in link the server prints. Go to Connections and click Sync members.
-6. Check: the workspace name, the member list, Active vs Deactivated, guests and bots, and that emails appear.
-7. Leaver test: in Slack, deactivate a test account you are allowed to manage, click Sync members, and confirm it shows Deactivated and the Overview updates.
-8. Stop the server when done. Revoke the token in the Slack app page if you do not need it.
+Never paste a token into chat. Stop only processes a session started itself.
 
-## Open decisions for the owner
+## Known gaps, stated plainly
 
-- Shared sync marker across processes (existing compare-and-save already refuses stale writes, so this is hardening).
-- Correcting a link confirmed against the wrong roster person (a new feature; currently a known gap).
-- Real sign-in and roles before any pilot (Phase 1, Chapter 4, Part 2).
-- Amend `MAIAM-MASTER-ROADMAP.md` section 1 to match the "replica or better" decision.
+- Not verified: a screen reader; a narrow window for the nav warning dot; the spare-user deactivate case on real Slack; a real cross-port page for A1 (the test simulates the headers); keyboard path on **Retry step** with a real failed live task; independent review of P0-A.
+- Not built: A2 token binding; Manage and Disconnect on the card; Slack OAuth; real sign-in (still one local owner link); roles.
+- Slack "Retest" is a re-sync; Corma's public screenshots show **Reconnect**.
+
+## Review request (Opus, and a second IDE)
+
+Ask a reviewer that did not write the code to read the P0-A diff (`git show <P0-A hash>`) and `src/server.js` task routes, then report only real defects. Prompt:
+
+```text
+Review the P0-A offboarding board in MAIAM (branch feat/workforce-connections, newest commit).
+Read: MAIAM/NEXT-CHAT.md, MAIAM/AGENTS.md, MAIAM/LESSONS.md, public/offboarding.js,
+the task routes in src/server.js (/api/workforce/tasks, /readback, /attest, /step, /evidence),
+public/app.js (offboardingTaskRow, loadWorkforceTasks, renderOverview), test/offboarding.test.js,
+and the P0-A test in test/server.test.js.
+
+Look for: a way a task can show Verified without a fresh complete Slack read of that exact account;
+manual completion or retry changing another step or the task status; stale or double-submitted writes
+(compare-and-save in saveOffboardingEvent); evidence leaking names, emails or raw provider data;
+board counts that disagree with stored tasks; keyboard or screen-reader gaps on Retry step and the
+board tiles; old tasks saved before this change (no steps field).
+
+Rules: do not edit files. Do not ask for or print any token or the owner sign-in link.
+Run npm test, npm run test:ui and npm run check:encoding only if you can; say what you did not run.
+Report: severity, file and line, what is wrong, how to reproduce, smallest fix. Say plainly what you verified and what you did not.
+```
+
+## Cwelo (the owner's GRC product) note
+
+The connect pattern transfers: Connect then Allow, least-privilege scopes, check that each scope was actually granted, every number from a saved read, fixture tests plus one live proof with secrets only in `.env`. It does not transfer as a control collector: GRC needs MFA and control status from the identity provider, evidence per control ID, retention and an auditor export. Slack member lists alone do not satisfy ISO 27001 or SOC 2 controls.
 
 ## Prompt to paste into the new chat
 
 ```text
-You are continuing MAIAM, a workforce identity and access governance product built as a Corma replica or better.
+You are continuing MAIAM, a workforce identity and access governance product (copy Corma's operator patterns, win on proof, roles and agent governance).
 
-Read these first, in order:
+Read first, in order:
 1. MAIAM/NEXT-CHAT.md
-2. MAIAM/AUDIT-2026-12-02.md (sections 4, 6 and 9)
-3. MAIAM/AGENTS.md
-4. MAIAM/LESSONS.md
-5. The last 30 lines of MAIAM/BUILD_LOG.md
+2. MAIAM/AGENTS.md
+3. MAIAM/LESSONS.md
+4. MAIAM/PLAN.md (Next implementation slices)
+5. The last 40 lines of MAIAM/BUILD_LOG.md
+6. CormaResearch/MAIAM-BUILD-PROMPT.md (P0-B and P0-D acceptance criteria)
 
-Start every slice by running `git status` and `git branch --show-current` from inside MAIAM/. Record the branch.
+Start every slice with `git status` and `git branch --show-current` from inside MAIAM/. Record the branch.
 
-Task: the "Next task" list in NEXT-CHAT.md. Fix the audit findings in that order, one finding at a time:
-- Write or extend the failing test first: test/connections.test.js for state and check logic, test/server.test.js for server security, and ui-test/click-through.spec.js for anything on the page.
-- Make the smallest change that passes. Keep state and check logic in public/connections.js. Do not add a dependency.
-- After each finding, run `npm test`, `npm run test:ui` and `npm run check:encoding`.
-
-For the Corma card (finding 5):
-- Extract only the files listed in AUDIT section 6 from CormaResearch/Screenshots/HD/docs/*.zip to a temp folder, and look at them.
-- Match the structure: name and connection subtitle, read and write chips, status row, actions, error border, Last check and Reason.
-- Use MAIAM's own wording, icons and colours. Never copy Corma images, logos or text.
-- Take a screenshot of MAIAM's Connections page at 1440px and 375px, and compare it side by side with Corma's grid. Say what still differs.
-
-Do not change these without the owner's answer:
-- Finding 6: the no-token state.
-- Finding 17: branching and committing.
-- The token versus OAuth route.
-Ask, and keep building the other findings meanwhile.
+Task: P0-B (unmatched-accounts queue), then P0-D. One slice at a time:
+- Write the failing test first (test/*.test.js for logic and server, ui-test/click-through.spec.js for the page).
+- Smallest change that passes. Keep logic in a DOM-free module. No new dependency.
+- After each slice run `npm test`, `npm run test:ui`, `npm run check:encoding`.
+- Record in BUILD_LOG.md and PLAN.md, say plainly what was verified and what was not, and ask before committing.
 
 Rules:
-- Never ask for, print or store a Slack token. The token is set only in the owner's PowerShell.
+- Never ask for, print or store a Slack token or the owner sign-in link. The token lives only in MAIAM/.env on the owner's machine.
 - Use test data and the owner's own Slack workspace only.
-- Stop only processes this session started. Match on test ports 4391 and up, never on the script name.
-- Edit files with the edit tools, never with PowerShell Get-Content or Set-Content.
-
-When done:
-- Add a BUILD_LOG.md entry and a PLAN.md status line.
-- Mark each audit finding as fixed, deferred (with the reason) or waiting on the owner.
-- Tell the owner plainly what was verified and what was not, with the test counts you saw.
-- Then offer to walk the owner through the live Slack test in NEXT-CHAT.md.
+- Edit files with the edit tools. Never rewrite a file with PowerShell redirection (`>`), Get-Content or Set-Content; they change the encoding. If a file read looks garbled, stop and check the bytes before overwriting.
+- Run commands from the MAIAM folder, not its parent.
+- Stop only processes this session started.
+- Use labels: Ax audit finding, Px feature, Cx chapter.
 ```
