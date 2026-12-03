@@ -264,5 +264,14 @@ This is the operational handoff for people and coding agents. Append a dated ent
   - A11: `server.js` keeps its own 24-hour constant, and the members card still repeats the stale and email notes in its own words.
   - A5: no Manage or Disconnect buttons on the card.
   - A10: Retest is a re-sync, which Corma's public screenshots do not show (they show Reconnect).
-- **Not verified.** Live Slack, a screen reader, the nav dot in a narrow window (the sidebar is hidden there), and visual comparison with Corma beyond the card. No independent review yet.
+- **Not verified.** A screen reader, the nav dot in a narrow window (the sidebar is hidden there), and visual comparison with Corma beyond the card. No independent review yet. Live Slack was verified later on 2026-12-03 (see next entry).
 - **Next.** Your live Slack test (steps in `NEXT-CHAT.md`), then P0-A.
+
+## 2026-12-03 — Live Slack pass, then P0-A offboarding board
+
+- **Live Slack (Chapter 1 Part 4).** Owner workspace **Cwelo**: card **Connected**, **7 of 7** checks, real Slack returned scopes (including extras already on the app), members listed. Spare-user deactivate check deferred (no spare human account; optional later with Grok assisting clicks only).
+- **P0-A outcome.** Offboarding tasks now carry three steps (remove → fresh Slack read → evidence) with Pending / Running / Done / Failed / Unverified / Verified. Overview and Identity preview show board counts **Upcoming / Ongoing / Needs attention / Verified**. **Retry step** and **I did this manually** call `POST /api/workforce/tasks/step`. **Verified** only after a fresh complete Slack read shows the account deactivated; manual completion never turns the board green. Evidence JSON includes `task.steps`, `task.board`, and step events.
+- **Files.** New: `public/offboarding.js`, `test/offboarding.test.js`. Changed: `src/server.js` (step routes and evidence), `public/app.js`, `public/index.html`, `public/styles.css`, `test/server.test.js`, `ui-test/click-through.spec.js`, `PLAN.md`, this log.
+- **Verification.** `npm test`: 81 of 81 passed. `npm run test:ui`: 13 of 13 passed. `npm run check:encoding`: clean.
+- **Not verified.** Full Playwright keyboard path on **Retry step** with a failed live task (unit and HTTP cover retry/manual). Screen reader. Independent review.
+- **Next.** Ask before commit. Then P0-B (unmatched queue).

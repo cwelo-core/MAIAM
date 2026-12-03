@@ -686,7 +686,9 @@ test('offboarding readback verifies only a recent complete Slack read of the exa
         task: {
           operation: 'manual_account_removal', openedBy: savedTask.openedBy, assigneeId: savedTask.assigneeId, openedAt: savedTask.openedAt,
           departure: { employmentStatus: 'leaver', endDate: '2020-01-01' },
-          originalObservation: { status: 'active', observedAt: savedTask.observedAt, readRef: savedTask.readRef }
+          originalObservation: { status: 'active', observedAt: savedTask.observedAt, readRef: savedTask.readRef },
+          board: 'verified',
+          steps: savedTask.steps.map(({ id, status, reason, checkedAt, manual }) => ({ id, status, reason, checkedAt, manual }))
         },
         ownerConfirmation: savedTask.ownerAttestation,
         latestProviderReadback: savedTask.readback,
@@ -1254,6 +1256,77 @@ test('background Slack refresh never makes the first connection, refreshes a con
   }, { slackReader, slackToken: 'fixture', slackSyncIntervalMs: 60 });
 });
 
+test('P0-A: retrying a failed readback step leaves other steps alone and manual never verifies', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'maiam-offboarding-steps-'));
+  const databasePath = join(directory, 'state.sqlite');
+  const slackPath = '/api/workforce/slack';
+  const tasksPath = '/api/workforce/tasks';
+  const stepPath = `${tasksPath}/step`;
+  const scope = { connection: 'slack:T1', accountId: 'U1' };
+  const member = {
+    connection: scope.connection, id: scope.accountId, email: 'person@example.test',
+    name: 'Step Person', status: 'active', accountType: 'member', workspaceRole: 'member'
+  };
+  const deactivated = { ...member, status: 'deleted', deactivated: true };
+  let accounts = [member];
+  try {
+    await withMaiam(async ({ owner }) => {
+      const sync = () => owner('POST', `${slackPath}/sync`);
+      assert.equal((await sync()).status, 200);
+      const preview = await owner('POST', '/api/workforce/preview', {
+        slackPreviewRef: (await owner('GET', slackPath)).body.previewRef,
+        people: [{ id: member.email, email: member.email, fullName: 'Step Person',
+          department: 'Ops', employmentStatus: 'leaver', endDate: '2020-01-01' }]
+      });
+      const confirmed = await owner('POST', '/api/workforce/links/confirm', { proposal: preview.body.accounts[0].linkProposal });
+      const opened = await owner('POST', tasksPath, { proposal: confirmed.body.offboardingProposal });
+      assert.equal(opened.status, 200);
+      assert.equal(opened.body.task.steps.length, 3);
+      assert.equal((await owner('GET', tasksPath)).body.board.upcoming, 1);
+
+      assert.equal((await sync()).status, 200);
+      const failed = await owner('POST', `${tasksPath}/readback`, scope);
+      assert.equal(failed.body.task.status, 'still_active');
+      assert.equal(failed.body.task.steps.find((step) => step.id === 'readback').status, 'failed');
+      assert.equal((await owner('GET', tasksPath)).body.board.needs_attention, 1);
+
+      const retried = await owner('POST', stepPath, { ...scope, stepId: 'readback', action: 'retry' });
+      assert.equal(retried.status, 200);
+      assert.equal(retried.body.task.steps.find((step) => step.id === 'remove').status, 'pending');
+      assert.equal(retried.body.task.status, 'still_active');
+
+      const manual = await owner('POST', stepPath, { ...scope, stepId: 'readback', action: 'manual' });
+      assert.equal(manual.status, 200);
+      assert.equal(manual.body.task.steps.find((step) => step.id === 'readback').status, 'done');
+      assert.equal(manual.body.task.steps.find((step) => step.id === 'readback').manual, true);
+      assert.equal(manual.body.task.status, 'still_active', 'manual completion must not claim Verified');
+      assert.equal((await owner('GET', tasksPath)).body.board.verified, 0);
+
+      accounts = [deactivated];
+      assert.equal((await sync()).status, 200);
+      const verified = await owner('POST', stepPath, { ...scope, stepId: 'readback', action: 'retry' });
+      assert.equal(verified.status, 400, 'a manually completed readback is not retryable until failed again');
+      const check = await owner('POST', `${tasksPath}/readback`, scope);
+      assert.equal(check.body.task.status, 'provider_verified');
+      assert.equal(check.body.task.steps.find((step) => step.id === 'readback').status, 'verified');
+      assert.equal((await owner('GET', tasksPath)).body.board.verified, 1);
+      const evidence = await owner('GET', `${tasksPath}/evidence?${new URLSearchParams(scope)}`);
+      assert.equal(evidence.body.task.board, 'verified');
+      assert.ok(evidence.body.task.steps.some((step) => step.status === 'verified'));
+      assert.ok(evidence.body.events.some((event) => event.type === 'step_retried'));
+      assert.ok(evidence.body.events.some((event) => event.type === 'step_manual'));
+    }, {
+      databasePath, slackToken: 'fixture',
+      slackReader: async () => ({
+        connection: 'slack:T1', workspace: { id: 'T1', name: 'Step Slack' },
+        observedAt: new Date().toISOString(), accounts, emailVisibility: 'available'
+      })
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('A1: state-changing requests from another page or with a form body are refused before anything changes', async () => {
   const slackReader = async () => ({
     connection: 'slack:T1', workspace: { id: 'T1', name: 'Test Slack' }, observedAt: new Date().toISOString(), emailVisibility: 'available',
@@ -1278,6 +1351,7 @@ test('A1: state-changing requests from another page or with a form body are refu
       ['POST', '/api/workforce/slack/demo-removal'],
       ['POST', '/api/workforce/preview'],
       ['POST', '/api/workforce/tasks'],
+      ['POST', '/api/workforce/tasks/step'],
       ['POST', '/api/billing/sync'],
       ['PUT', '/api/policy/rules']
     ];

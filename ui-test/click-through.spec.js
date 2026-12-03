@@ -85,8 +85,9 @@ test('Overview links go where they say', () => withApp(async (page) => {
   await page.getByRole('link', { name: /Privileged accounts/ }).click();
   await onPage(page, 'Connections');
   await page.locator('nav').getByRole('link', { name: 'Overview', exact: true }).click();
-  await page.getByRole('link', { name: /Awaiting removal/ }).click();
+  await page.getByRole('link', { name: /Upcoming/ }).click();
   await onPage(page, 'Identity preview');
+  await page.getByRole('group', { name: 'Offboarding board filters' }).getByRole('button', { name: /Verified/ }).waitFor();
 }));
 
 test('Slack sync and a simulated removal show Deactivated and update the Overview', () => withApp(async (page) => {

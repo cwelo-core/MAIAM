@@ -1,5 +1,6 @@
 // Presentation only. Every decision shown here was made and enforced by the server.
 import { checkSummary, connectorCatalog, needsAttention, slackChecks, slackErrors, STALE_HOURS } from './connections.js';
+import { boardBucket, boardCounts, boardLabels, stepStatusLabels } from './offboarding.js';
 
 const $ = (id) => document.getElementById(id);
 const usd = (value) => `$${value.toFixed(value < 1 ? 4 : 2)}`;
@@ -567,16 +568,23 @@ const offboardingReadbackNotes = {
 
 function offboardingTaskRow(initialTask) {
   const details = h('div', { role: 'status' });
+  const stepsBox = h('ol', { class: 'offboarding-steps', 'aria-label': 'Offboarding steps' });
   const feedback = h('div', { class: 'hint', role: 'status' });
   const timestamp = (iso) => h('time', { datetime: iso }, new Date(iso).toLocaleString());
   let task = initialTask;
   let working = false;
 
+  const setBusy = (busy) => {
+    working = busy;
+    for (const button of actions.querySelectorAll('button')) {
+      if (busy) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
+  };
+
   const run = (operation, pending) => async () => {
     if (working) return;
-    working = true;
-    check.setAttribute('aria-disabled', 'true');
-    attest.setAttribute('aria-disabled', 'true');
+    setBusy(true);
     feedback.textContent = pending;
     try {
       const { connection, accountId } = task;
@@ -584,14 +592,32 @@ function offboardingTaskRow(initialTask) {
       if (operation === 'attest' && document.activeElement === attest) check.focus();
       render();
       feedback.textContent = '';
+      await loadWorkforceTasks();
     } catch (error) {
       feedback.textContent = error.message;
     } finally {
-      working = false;
-      check.removeAttribute('aria-disabled');
-      attest.removeAttribute('aria-disabled');
+      setBusy(false);
     }
   };
+
+  const runStep = (stepId, action, pending) => async (event) => {
+    if (working) return;
+    setBusy(true);
+    feedback.textContent = pending;
+    try {
+      const { connection, accountId } = task;
+      ({ task } = await api('POST', '/api/workforce/tasks/step', { connection, accountId, stepId, action }));
+      if (action === 'retry' && event?.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+      render();
+      feedback.textContent = '';
+      await loadWorkforceTasks();
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const check = h('button', { class: 'button ghost small', type: 'button',
     'aria-label': `Check Slack read for ${task.personName} (${task.accountId})`,
     onclick: run('readback', 'Checking the saved Slack read…') }, 'Check Slack read');
@@ -602,13 +628,49 @@ function offboardingTaskRow(initialTask) {
   const download = h('a', { class: 'button ghost small', download: true,
     href: `/api/workforce/tasks/evidence?${evidenceQuery}`,
     'aria-label': `Download evidence for ${task.personName} (${task.accountId})` }, 'Download evidence');
+  const actions = h('div', { class: 'offboarding-actions' }, check, attest, download, feedback);
   const person = h('div', {}, `${task.personName} · ${task.personId}`,
     h('details', { class: 'hint' }, h('summary', {}, 'Evidence reference'), h('code', {}, task.linkRef)));
+
+  function renderSteps() {
+    const steps = task.steps ?? [];
+    stepsBox.replaceChildren(...steps.map((entry) => {
+      const canRetry = entry.id === 'readback' && (entry.status === 'failed' || entry.status === 'unverified');
+      const canManual = (entry.id === 'remove' && !task.ownerAttestation) ||
+        ((entry.status === 'failed' || entry.status === 'unverified') && entry.id !== 'evidence');
+      const rowActions = [];
+      if (canRetry) {
+        rowActions.push(h('button', {
+          class: 'button ghost small', type: 'button',
+          'aria-label': `Retry step ${entry.title}`,
+          onclick: runStep(entry.id, 'retry', 'Retrying this step…')
+        }, 'Retry step'));
+      }
+      if (canManual) {
+        rowActions.push(h('button', {
+          class: 'button ghost small', type: 'button',
+          'aria-label': `Mark step ${entry.title} done manually`,
+          onclick: runStep(entry.id, 'manual', 'Recording manual completion…')
+        }, 'I did this manually'));
+      }
+      return h('li', { class: `offboarding-step status-${entry.status}`, 'data-step': entry.id },
+        h('div', { class: 'offboarding-step-head' },
+          h('strong', {}, entry.title),
+          h('span', { class: `badge ${entry.status === 'verified' || entry.status === 'done' ? 'good' : entry.status === 'failed' || entry.status === 'unverified' ? 'bad' : 'neutral'}` },
+            stepStatusLabels[entry.status] ?? entry.status)),
+        entry.reason ? h('div', { class: 'hint' }, entry.reason) : null,
+        entry.checkedAt ? h('div', { class: 'hint' }, 'Last check · ', timestamp(entry.checkedAt)) : null,
+        rowActions.length ? h('div', { class: 'offboarding-step-actions' }, ...rowActions) : null);
+    }));
+  }
 
   function render() {
     const { readback, ownerAttestation } = task;
     attest.hidden = Boolean(ownerAttestation);
-    details.replaceChildren(h('strong', {}, offboardingStatusLabels[task.status] ?? task.status));
+    const bucket = boardBucket(task);
+    details.replaceChildren(
+      h('strong', {}, offboardingStatusLabels[task.status] ?? task.status),
+      h('div', { class: 'hint' }, `Board · ${boardLabels[bucket] ?? bucket}`));
     if (readback?.status === 'unavailable') {
       details.append(h('div', { class: 'hint' }, 'Slack read unavailable. ', offboardingReadbackNotes[readback.reason] ?? 'Check the Slack connection and try again.'));
       if (task.status === 'awaiting_removal') details.append(h('div', { class: 'hint' }, 'The workspace owner still needs to remove access in Slack.'));
@@ -619,24 +681,46 @@ function offboardingTaskRow(initialTask) {
       details.append(h('div', { class: 'hint' }, 'Sync members in Connections after the manual removal.'));
     }
     if (ownerAttestation) details.append(h('div', { class: 'hint' }, 'Owner confirmed removal · ', timestamp(ownerAttestation.confirmedAt)));
+    renderSteps();
   }
 
   render();
   return [
-    person, `${task.workspace.name} · ${task.accountId}`, 'Workspace owner', details,
-    h('div', { class: 'offboarding-actions' }, check, attest, download, feedback)
+    person, `${task.workspace.name} · ${task.accountId}`, 'Workspace owner',
+    h('div', { class: 'offboarding-status' }, details, stepsBox),
+    actions
   ];
 }
 
 let workforceTaskRequest = 0;
+let workforceBoardFilter = null;
 async function loadWorkforceTasks() {
   const request = ++workforceTaskRequest;
   const container = $('workforce-tasks');
+  const board = $('offboarding-board');
   try {
-    const { tasks } = await api('GET', '/api/workforce/tasks');
+    const payload = await api('GET', '/api/workforce/tasks');
     if (request !== workforceTaskRequest) return;
-    container.replaceChildren(...(tasks.length ? [previewTable('Offboarding tasks',
-      ['Person', 'Account', 'Assigned to', 'Status', 'Actions'], tasks.map(offboardingTaskRow))] : []));
+    const tasks = payload.tasks ?? [];
+    const counts = payload.board ?? boardCounts(tasks);
+    if (board) {
+      board.replaceChildren(...['upcoming', 'ongoing', 'needs_attention', 'verified'].map((id) => {
+        const selected = workforceBoardFilter === id;
+        return h('button', {
+          class: `board-tile${selected ? ' selected' : ''}`, type: 'button',
+          'aria-pressed': selected ? 'true' : 'false',
+          'data-board': id,
+          onclick: () => {
+            workforceBoardFilter = workforceBoardFilter === id ? null : id;
+            loadWorkforceTasks();
+          }
+        }, h('strong', {}, String(counts[id] ?? 0)), h('span', {}, boardLabels[id]));
+      }));
+    }
+    const visible = workforceBoardFilter ? tasks.filter((task) => boardBucket(task) === workforceBoardFilter) : tasks;
+    container.replaceChildren(...(visible.length ? [previewTable('Offboarding tasks',
+      ['Person', 'Account', 'Assigned to', 'Status', 'Actions'], visible.map(offboardingTaskRow))] :
+      [h('p', { class: 'hint' }, tasks.length ? 'No tasks in this board filter.' : 'No offboarding tasks yet.')]));
   } catch (error) {
     if (request === workforceTaskRequest) container.textContent = error.message;
   }
@@ -1126,7 +1210,7 @@ function renderOverview({ slack, tasks }) {
   const show = (value) => (snapshot ? String(value) : '—');
   const privileged = live.filter((account) => ['owner', 'primary_owner', 'admin'].includes(account.workspaceRole)).length;
   const guests = live.filter((account) => ['single_channel_guest', 'multi_channel_guest', 'guest', 'external', 'profile_only'].includes(account.accountType)).length;
-  const tasksWith = (status) => tasks.filter((task) => task.status === status).length;
+  const board = boardCounts(tasks);
 
   $('ov-metrics').replaceChildren(
     overviewMetric('Slack accounts', show(accounts.length), snapshot ? snapshot.workspace.name : fresh.note),
@@ -1138,11 +1222,11 @@ function renderOverview({ slack, tasks }) {
     workCard('Access', 'From the last Slack read',
       workRow('#connections', 'Privileged accounts', 'Owners and admins', count(snapshot ? privileged : null, 'warn')),
       workRow('#connections', 'Guests and external', 'Guest, external or profile-only accounts', count(snapshot ? guests : null, 'warn'))),
-    workCard('Offboarding', 'MAIAM re-reads Slack to verify',
-      workRow('#workforce', 'Awaiting removal', 'The app owner still has to remove access', count(tasksWith('awaiting_removal'), 'warn')),
-      workRow('#workforce', 'Awaiting verification', 'Run a fresh Slack read to confirm', count(tasksWith('awaiting_verification'), 'warn')),
-      workRow('#workforce', 'Still active after task', 'Slack still shows the account active', count(tasksWith('still_active'), 'bad')),
-      workRow('#workforce', 'Verified removed', 'A fresh Slack read shows the account deactivated', count(tasksWith('provider_verified'), 'ok'))),
+    workCard('Offboarding', 'Verified only after a fresh Slack read',
+      workRow('#workforce', 'Upcoming', 'Opened, waiting for removal', count(board.upcoming, 'warn')),
+      workRow('#workforce', 'Ongoing', 'Removal recorded, waiting on a fresh read', count(board.ongoing, 'warn')),
+      workRow('#workforce', 'Needs attention', 'Still active, failed, or Slack unreadable', count(board.needs_attention, 'bad')),
+      workRow('#workforce', 'Verified', 'Fresh Slack read shows the account deactivated', count(board.verified, 'ok'))),
     workCard('Data and approvals', 'What needs a source or a decision',
       workRow(null, 'Upcoming joiners and leavers', 'Next 7 days. Needs an HR source.', h('span', { class: 'badge neutral' }, 'Needs HR source')),
       workRow('#connections', 'Slack read', fresh.note, freshBadge.cloneNode(true)),

@@ -1,30 +1,18 @@
-# MAIAM chapter test guide
+# Combined test guide
 
-Use the [local sample workspace](http://127.0.0.1:4328/#connections) to test the built chapters together. It uses synthetic records and discards its changes when the demo process restarts. If the preview is offline, run this from the MAIAM repository in PowerShell:
+One path for each finished Chapter 1–3 part. Use the sample workspace for a click-through (`npm run demo`), or the normal app with a fresh database for a restart check. Keep secrets out of the repository and out of chat.
 
-```powershell
-$env:MAIAM_DEMO_PORT = '4328'
-npm.cmd run demo
-```
-
-## One complete sample walkthrough
-
-| Chapter | What to do | What to check |
-| --- | --- | --- |
+| Check | Steps | Pass when |
+|---|---|---|
 | 1 · Connector cards and checks | Enter MAIAM and open **Connections**. Click **Review Slack checks** on the Slack card. | Slack shows **Connected** with a "24 hours old" reason (the sample read is three days old). Google Workspace, Microsoft Entra ID, Okta and GitHub show **Unavailable** with no button. Focus moves to the **Connect Slack** heading, and the summary reads **7 of 7 checks passed**. The card shows the workspace name, "2 reads" and "0 writes" chips, and a **What MAIAM does with Slack** panel shows both permissions as **Granted**. Other states need a restart with `MAIAM_DEMO_NO_TOKEN=1` (card says **Available**, "No token on the server"), `MAIAM_DEMO_AUTH_REJECTED=1` (click **Sync members**: red border, "⚠ 2 reads", **Retest** and **Review Slack checks** buttons, and a **!** on the Connections nav item on every page) or `MAIAM_DEMO_SLACK_SCOPES=users:read` (**users:read.email** shows **Missing**). |
-| 1 · Connect and observe | Enter MAIAM. In **Connections**, click **Sync members**. | The connection is read-only. Check the workspace name, last complete read and email coverage. The member list shows an admin, a guest, a deactivated account and a primary owner. |
-| 2 · Compare and link | Click **Use accounts in identity preview**, then **Load example** and **Preview mapping**. | The results identify the Slack workspace, time and source. Morgan is departed in the roster while Slack shows `U02` as active. Missing or ambiguous accounts stay in review. |
-| 2 · Confirm the match | On Morgan’s row, click **Confirm link**. | **Link saved** appears for the exact roster person and Slack account. The match itself changes no access. |
-| 3 · Open the task | Click **Create offboarding task**. Click **Check Slack read** before syncing again. | Morgan’s task is assigned to **Workspace owner**. The opening read is too old for the check, so the task remains **Awaiting removal**. |
-| 3 · Check active access | Return to Connections, click **Sync members**, then return to Identity preview and click **Check Slack read**. | The exact account is **Still active after task**. |
+| 2 · Overview | Open **Overview**. Click **Privileged accounts**, then **Upcoming**. | Privileged accounts opens Connections. Upcoming opens Identity preview. Offboarding board tiles are Upcoming / Ongoing / Needs attention / Verified. Numbers come from the Slack read or recorded tasks; HR-backed rows say "Needs HR source". |
+| 2b · Offboarding board | On Identity preview, use the board tiles and open a task with steps. | Each task lists Remove / Confirm in Slack read / Evidence. Failed or Unverified steps show **Retry step** and **I did this manually**. Verified only after Sync + Check Slack read shows deactivated. |
 | 3 · Simulate removal | In Connections click **Simulate Morgan removal**, then **Sync members**. Return to Identity preview, record owner confirmation if desired, and click **Check Slack read**. | MAIAM shows **Verified removed** for the sample Slack read. Owner confirmation is listed separately. The simulation changes sample data only. |
-| 3 · Export the evidence | Click **Download evidence** on Morgan’s task and open the JSON file. Open **Evidence reference** beside Morgan’s name to compare the reference. | The report says `sample`, scopes the decision to `TDEMO` and `U02`, records owner confirmation separately, and links to the displayed task reference. Exporting before verification shows an unresolved result. |
-| 3 · Reopen the page | Reload and return to Identity preview. | The task and its recorded result are still visible. A demo process restart resets the sample. |
+| 4 · Automatic refresh | Start the sample with `MAIAM_DEMO_SYNC_MS=8000`. Open Connections, click **Simulate Morgan removal**, and wait without clicking Sync. | Connections shows "Refreshes automatically". Within about 20 seconds Morgan shows **Deactivated** and Overview Deactivated becomes 2. |
+| 5 · Identity preview | On Connections click **Use accounts in identity preview**, open **Identity preview**, load the example, and run the preview. | Status shows people and accounts from the Slack read. Suggested and review rows appear. Confirm a unique active member when offered. |
+| 6 · Evidence | On a task click **Download evidence**. Open **Evidence reference** beside the person. | The JSON has the decision, task history, confirmation, latest readback, and unresolved reason when relevant. No names or emails. `identityDecision.linkRef` matches the on-screen reference. |
+| 7 · Restart | Stop the normal app, start it on the same database, sign in, and open Connections and Identity preview. | The last Slack read, confirmed links, and offboarding tasks are still there. |
 
-For a second run, restart the demo process. To check a disconnect, you can disconnect the sample workspace and click **Check Slack read**. The task remains visible and the read is shown as unavailable. Reconnect with the sample workspace ID `TDEMO` before syncing again.
-
-## Live Slack sandbox
+Automated: `npm test`, `npm run test:ui` (real clicks on the sample workspace), and `npm run check:encoding`.
 
 Chapter 1, Part 4 still needs an authorized Slack test workspace. Use the official Slack app installation and scopes `users:read` and `users:read.email`. Supply the token locally to the regular server through `MAIAM_SLACK_TOKEN`. Use test accounts a workspace administrator is allowed to manage. The regular app does not have a simulation button. [Slack scope reference](https://docs.slack.dev/reference/methods/users.list/) · [MAIAM setup](README.md#slack-test-connection)
-
-Provider verification requires a complete post-task read of the exact account and workspace with an explicit Slack deactivation flag. A missing account, incomplete read or owner confirmation alone leaves provider verification unavailable. The in-progress sync check is intended for the single local server. The export describes the account at its recorded observation time.

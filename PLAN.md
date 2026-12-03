@@ -48,8 +48,8 @@ The first proof is a single leaver case. Read one SaaS workspace, confirm an acc
 
 1. **Audit finding 1 (A1). Done 2026-12-02.** Writes whose `Origin` or `Sec-Fetch-Site` is not this server are refused with 403. See `BUILD_LOG.md`.
 2. **P0-C · Connection card and consent panel. Built 2026-12-02 (C1), fixture-tested; A2's token binding is not built.** Findings 2, 3, 5, 6, 7, 8, 9, 10 and the seventh check (finding 4). Workspace subtitle, read/write chips, failure border, last check and one plain reason (raw error only behind "details"), **Retest** (re-sync) plus reconnect guidance on Invalid credentials, a consent panel stating what MAIAM reads and never writes. Corma already shows reads and writes before connecting; MAIAM's difference is confirming each scope was granted (`CormaResearch/EVIDENCE-BRIEF.md`).
-3. **Chapter 1 Part 4 · Live Slack test** by the owner (steps in `NEXT-CHAT.md`).
-4. **P0-A · Offboarding board.** Steps with status Pending / Running / Done / Failed / Verified, reason and last-check time; **Retry step** and **I did this manually**; counts for Upcoming, Ongoing, Needs attention, Verified. Unreadable means Unverified.
+3. **Chapter 1 Part 4 · Live Slack test. Done 2026-12-03** on the owner's Cwelo workspace: Connected, 7 of 7 checks, scopes returned by real Slack, members listed. Spare-user deactivate check deferred (no spare human account; optional Grok-assisted later).
+4. **P0-A · Offboarding board. Built 2026-12-03, fixture-tested.** Steps with Pending / Running / Done / Failed / Unverified / Verified; **Retry step** and **I did this manually**; board counts Upcoming / Ongoing / Needs attention / Verified. Unreadable means Unverified; manual never invents Verified.
 5. **P0-B · Unmatched-accounts queue.** Count chip, filters, bulk match of unique exact-email suggestions with a preview, empty state with the last read time.
 6. **P0-D · Sign-in and roles** (Chapter 4 Part 2, item 1 below): owner, reviewer, viewer, auditor; permissions page; disabled-with-reason buttons.
 
@@ -71,7 +71,7 @@ Show an operator who is in Slack, what the connection covered, and what to do wh
 | **1 of 4 · Account type and role** | Show guest type and privileged role alongside lifecycle status. | Done with fixtures and browser QA |
 | **2 of 4 · Sync diagnostics** | Show snapshot age, email coverage, and actionable credential and scope errors. | Done with fixtures and Playwright |
 | **3 of 4 · Disconnect and reconnect** | Recover from the wrong workspace or retire a connection while retaining prior evidence. | Done with fixtures and Playwright |
-| **4 of 4 · Slack sandbox** | Check permissions, member shapes, and sync behavior in an authorized Slack test workspace. | Pending real workspace verification |
+| **4 of 4 · Slack sandbox** | Check permissions, member shapes, and sync behavior in an authorized Slack test workspace. | Done 2026-12-03 on Cwelo (Connected, 7/7). Spare-user deactivate deferred. |
 
 ### Part 1 of 4 · Slack account type and role
 

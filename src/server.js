@@ -17,6 +17,10 @@ import { riskOf, toolCatalog } from './tools.js';
 import { BudgetExceededError, createRateCard, createUsageBudget } from './usage-budget.js';
 import { previewWorkforce, WorkforceInputError } from './workforce-preview.js';
 import { readSlackMembers, SlackReadError } from './slack-reader.js';
+import {
+  applyOffboardingAttest, applyOffboardingManual, applyOffboardingReadback, applyOffboardingRetry,
+  boardBucket, boardCounts, initialOffboardingSteps
+} from '../public/offboarding.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OWNER_ID = 'workspace_owner';
@@ -37,9 +41,16 @@ const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/connections.js': ['connections.js', 'text/javascript; charset=utf-8'],
+  '/offboarding.js': ['offboarding.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/assets/maiam-sentinel.png': ['assets/maiam-sentinel.png', 'image/png']
 };
+
+function withOffboardingSteps(task) {
+  if (!task) return task;
+  if (Array.isArray(task.steps) && task.steps.length) return task;
+  return { ...task, steps: initialOffboardingSteps() };
+}
 
 class HttpError extends Error {
   constructor(status, message, extra = {}) {
@@ -159,8 +170,16 @@ function providerReadbackEvidence({ status, reason, checkedBy, checkedAt, observ
   return { status, reason, checkedBy, checkedAt, observedAt, syncStartedAt, readRef, accountStatus, deactivated };
 }
 
+function offboardingStepEvidence(entry) {
+  return {
+    id: entry.id, status: entry.status, reason: entry.reason ?? null,
+    checkedAt: entry.checkedAt ?? null, manual: Boolean(entry.manual)
+  };
+}
+
 function offboardingEvidenceReport({ task, link, events }, source, maiamWorkspaceId) {
-  const { connection, accountId, readback, ownerAttestation, status } = task;
+  const normalized = withOffboardingSteps(task);
+  const { connection, accountId, readback, ownerAttestation, status, steps } = normalized;
   const unresolved = status !== 'provider_verified';
   return {
     schemaVersion: 1,
@@ -175,7 +194,9 @@ function offboardingEvidenceReport({ task, link, events }, source, maiamWorkspac
     task: {
       operation: 'manual_account_removal', openedBy: task.openedBy, assigneeId: task.assigneeId, openedAt: task.openedAt,
       departure: { employmentStatus: 'leaver', endDate: task.departure.endDate },
-      originalObservation: { status: 'active', observedAt: task.observedAt, readRef: task.readRef }
+      originalObservation: { status: 'active', observedAt: task.observedAt, readRef: task.readRef },
+      board: boardBucket(normalized),
+      steps: (steps ?? []).map(offboardingStepEvidence)
     },
     ownerConfirmation: ownerAttestation ? ownerConfirmationEvidence(ownerAttestation) : null,
     latestProviderReadback: readback ? providerReadbackEvidence(readback) : null,
@@ -184,6 +205,12 @@ function offboardingEvidenceReport({ task, link, events }, source, maiamWorkspac
       if (event.type === 'task_opened') return [{ type: event.type, ...taskOpenedEvidence(event) }];
       if (event.type === 'owner_attested') return [{ type: event.type, ...ownerConfirmationEvidence(event) }];
       if (event.type === 'provider_readback') return [{ type: event.type, ...providerReadbackEvidence(event) }];
+      if (event.type === 'step_retried' || event.type === 'step_manual') {
+        return [{
+          type: event.type, stepId: event.stepId, actorId: event.actorId, at: event.at,
+          reason: event.reason ?? null, previousStatus: event.previousStatus ?? null
+        }];
+      }
       return [];
     })
   };
@@ -860,7 +887,8 @@ export function createMaiamServer({
     }],
     ['GET', /^\/api\/workforce\/tasks$/, async (req) => {
       requireOwner(req);
-      return [200, { tasks: workforceStore?.loadOffboardingTasks() ?? [] }];
+      const tasks = (workforceStore?.loadOffboardingTasks() ?? []).map(withOffboardingSteps);
+      return [200, { tasks, board: boardCounts(tasks) }];
     }],
     ['GET', /^\/api\/workforce\/tasks\/evidence$/, async (req, _, searchParams) => {
       requireOwner(req);
@@ -883,40 +911,116 @@ export function createMaiamServer({
       const observation = requireProposalObservation(claims);
       const link = workforceStore.loadWorkforceLinks(claims.connection).find(({ accountId }) => accountId === claims.accountId);
       if (!link || digest(link) !== linkRef) throw new HttpError(409, 'The saved identity link changed. Run the preview again.');
+      const openedAt = new Date().toISOString();
       const opened = {
         ...claims, linkRef, workspace: observation.snapshot.workspace, observedAt: observation.snapshot.observedAt,
-        status: 'awaiting_removal', openedBy: ownerId, assigneeId: ownerId, openedAt: new Date().toISOString()
+        status: 'awaiting_removal', openedBy: ownerId, assigneeId: ownerId, openedAt,
+        steps: initialOffboardingSteps()
       };
       const openingEvent = { type: 'task_opened', correlationId: offboardingCorrelationId(opened), openedBy: ownerId,
         assigneeId: ownerId, openedAt: opened.openedAt, readRef: opened.readRef };
       const task = workforceStore.saveOffboardingTask(opened, observation, link, openingEvent);
       if (!task || task.linkRef !== linkRef) throw new HttpError(409, 'The read or link changed. Run the preview again.');
-      return [200, { task }];
+      return [200, { task: withOffboardingSteps(task) }];
     }],
     ['POST', /^\/api\/workforce\/tasks\/(readback|attest)$/, async (req, [operation]) => {
       const ownerId = requireOwner(req);
       const { connection, accountId } = offboardingTaskScope(await readJson(req));
-      const previous = workforceStore?.getOffboardingTask(connection, accountId);
+      const previous = withOffboardingSteps(workforceStore?.getOffboardingTask(connection, accountId));
       if (!previous) throw new HttpError(404, 'Offboarding task not found.');
       let task, event, observation;
       if (operation === 'attest') {
         if (previous.ownerAttestation) return [200, { task: previous }];
         const ownerAttestation = { confirmedBy: ownerId, confirmedAt: new Date().toISOString() };
         const status = previous.status === 'awaiting_removal' ? 'awaiting_verification' : previous.status;
-        task = { ...previous, status, ownerAttestation };
+        task = {
+          ...previous, status, ownerAttestation,
+          steps: applyOffboardingAttest(previous.steps, ownerAttestation.confirmedAt)
+        };
         event = { type: 'owner_attested', ...ownerAttestation };
       } else {
         observation = workforceStore.loadSlackObservation();
         const readback = checkOffboardingReadback(previous, observation, slackSyncing, ownerId);
         const status = readback.status === 'unavailable' ?
           (previous.status === 'awaiting_removal' ? 'awaiting_removal' : 'awaiting_verification') : readback.status;
-        task = { ...previous, status, readback };
+        task = {
+          ...previous, status, readback,
+          steps: applyOffboardingReadback(previous.steps, readback)
+        };
         event = { type: 'provider_readback', ...readback };
       }
       if (!workforceStore.saveOffboardingEvent(task, previous, event, observation)) {
         throw new HttpError(409, 'The task or Slack read changed. Check the task again.');
       }
-      return [200, { task }];
+      return [200, { task: withOffboardingSteps(task) }];
+    }],
+    ['POST', /^\/api\/workforce\/tasks\/step$/, async (req) => {
+      const ownerId = requireOwner(req);
+      const body = await readJson(req);
+      const { connection, accountId } = offboardingTaskScope({
+        connection: body.connection, accountId: body.accountId
+      });
+      const action = body.action;
+      const stepId = body.stepId;
+      if (action !== 'retry' && action !== 'manual') throw new HttpError(400, 'Choose retry or manual for the step.');
+      if (typeof stepId !== 'string' || !stepId) throw new HttpError(400, 'Select an offboarding step.');
+      const previous = withOffboardingSteps(workforceStore?.getOffboardingTask(connection, accountId));
+      if (!previous) throw new HttpError(404, 'Offboarding task not found.');
+      const at = new Date().toISOString();
+      const currentStep = previous.steps.find((entry) => entry.id === stepId);
+      if (!currentStep) throw new HttpError(400, 'Unknown offboarding step.');
+
+      if (action === 'manual' && stepId === 'remove' && !previous.ownerAttestation) {
+        const ownerAttestation = { confirmedBy: ownerId, confirmedAt: at };
+        const status = previous.status === 'awaiting_removal' ? 'awaiting_verification' : previous.status;
+        const task = {
+          ...previous, status, ownerAttestation,
+          steps: applyOffboardingAttest(previous.steps, at)
+        };
+        const event = {
+          type: 'step_manual', stepId, actorId: ownerId, at, reason: 'Owner marked the removal done manually.',
+          previousStatus: currentStep.status
+        };
+        if (!workforceStore.saveOffboardingEvent(task, previous, event)) {
+          throw new HttpError(409, 'The task or Slack read changed. Check the task again.');
+        }
+        return [200, { task: withOffboardingSteps(task) }];
+      }
+
+      if (action === 'retry') {
+        const prepared = applyOffboardingRetry(previous.steps, stepId, at);
+        if (!prepared.ok) throw new HttpError(400, prepared.error);
+        const observation = workforceStore.loadSlackObservation();
+        const readback = checkOffboardingReadback(previous, observation, slackSyncing, ownerId);
+        const status = readback.status === 'unavailable' ?
+          (previous.status === 'awaiting_removal' ? 'awaiting_removal' : 'awaiting_verification') : readback.status;
+        const task = {
+          ...previous, status, readback,
+          steps: applyOffboardingReadback(prepared.steps, readback)
+        };
+        const event = {
+          type: 'step_retried', stepId, actorId: ownerId, at, reason: readback.reason ?? readback.status,
+          previousStatus: currentStep.status, ...providerReadbackEvidence(readback)
+        };
+        if (!workforceStore.saveOffboardingEvent(task, previous, event, observation)) {
+          throw new HttpError(409, 'The task or Slack read changed. Check the task again.');
+        }
+        return [200, { task: withOffboardingSteps(task) }];
+      }
+
+      const prepared = applyOffboardingManual(previous.steps, stepId, at);
+      if (!prepared.ok) throw new HttpError(400, prepared.error);
+      // Manual never promotes to provider_verified — only a fresh Slack read can.
+      const task = { ...previous, steps: prepared.steps };
+      const event = {
+        type: 'step_manual', stepId, actorId: ownerId, at,
+        reason: prepared.steps.find((entry) => entry.id === stepId)?.reason ?? null,
+        previousStatus: currentStep.status
+      };
+      if (!workforceStore.saveOffboardingEvent(task, previous, event)) {
+        throw new HttpError(409, 'The task or Slack read changed. Check the task again.');
+      }
+      return [200, { task: withOffboardingSteps(task) }];
     }],
     ['GET', /^\/api\/audit\/export$/, async (req) => {
       requireOwner(req);
